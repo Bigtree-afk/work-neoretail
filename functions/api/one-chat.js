@@ -13,7 +13,7 @@
  */
 const CFG_KEY = 'line_config';
 const PRIMARY_MODEL = 'claude-opus-5';
-const FALLBACK_MODEL = 'claude-sonnet-4-5-20250929';
+const FALLBACK_MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5-20250929 폐기(404) → Sonnet 5
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {

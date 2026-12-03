@@ -2,7 +2,7 @@
      Claude Sonnet API 연동
   ══════════════════════════════════ */
 
-  const CLAUDE_MODEL = 'claude-sonnet-4-5';
+  const CLAUDE_MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5 폐기(404) → Sonnet 5
 
   function getApiKey() {
     // 구버전 키('anthropic_api_key')가 있으면 자동 마이그레이션 → 'neo_api_key'

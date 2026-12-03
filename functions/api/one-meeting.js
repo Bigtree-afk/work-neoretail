@@ -9,7 +9,7 @@
  */
 const CFG_KEY = 'line_config';
 const CLAUDE_MODEL = 'claude-opus-5';                    // 회의록 정리 — 품질 우선(Opus)
-const FALLBACK_MODEL = 'claude-sonnet-4-5-20250929';     // Opus 미가용(404/403) 시 폴백
+const FALLBACK_MODEL = 'claude-sonnet-5';     // Opus 미가용(404/403) 시 폴백 (2026-12-03: 폐기된 sonnet-4-5 → Sonnet 5)
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {

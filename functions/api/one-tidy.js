@@ -7,7 +7,7 @@
  * 가벼운 작업이라 sonnet-4-5(빠르고 저렴) 사용. line_config.claudeApiKey 재사용.
  */
 const CFG_KEY = 'line_config';
-const MODEL = 'claude-sonnet-4-5-20250929';
+const MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5-20250929 폐기(404) → Sonnet 5
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
