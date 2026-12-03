@@ -152,6 +152,12 @@ export async function onRequestPost({ request, env }) {
 
   const FIXED_TYPES = ['equip_out','delivery','label'];
 
+  // ⏱ 시간예산 — 한 run 에 룸이 많으면(백로그 등) 룸별 Claude 호출 누적으로 CF 함수 타임아웃(524)
+  //   → 저장 못 하고 전부 유실 + 커서 리셋 유지 → 매 run 재시도하다 또 타임아웃(무한). 예산 초과 시
+  //   중단하고 지금까지 처리분만 저장, 남은 룸은 다음 run 이 이어 처리(처리분은 processedAt 로 제외됨).
+  const _loopStart = Date.now();
+  const TIME_BUDGET_MS = 55000;
+
   for (const [roomId, msgs] of Object.entries(byRoom)) {
     const roomInfo = (cfg.roomMap||{})[roomId] || { name: roomId, type:'general' };
     const isFixedRoom = roomInfo.parseMode === 'fixed' && FIXED_TYPES.includes(roomInfo.type);
@@ -304,6 +310,8 @@ export async function onRequestPost({ request, env }) {
         });
       }
     }
+    // ⏱ 시간예산 초과 → 중단(남은 룸은 다음 run). 처리한 룸은 아래 저장에서 processedAt 반영됨.
+    if (Date.now() - _loopStart > TIME_BUDGET_MS) break;
   }
 
   // Overflow 경고 로그 — 200건 cap 초과 시 다음 cron 이 자동으로 이어 처리됨을 알림
