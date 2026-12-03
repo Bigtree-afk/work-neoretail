@@ -609,10 +609,12 @@ ${chatBlob.slice(0, 8000)}`;
     throw new Error(`Claude API ${r.status}: ${e.slice(0,200)}`);
   }
   const data = await r.json();
-  const text = data.content?.[0]?.text || '';
-  let raw = String(text).trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/i,'').trim();
+  // 모든 text 블록 합치기(thinking 블록 등이 content[0] 로 올 경우 대비) + 코드펜스 제거
+  const text = (Array.isArray(data.content) ? data.content : [])
+    .filter(b => b && b.type === 'text').map(b => b.text || '').join('').trim();
+  let raw = String(text).replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/i,'').trim();
   const start = raw.indexOf('{');
-  if (start < 0) throw new Error('no JSON in Claude response');
+  if (start < 0) throw new Error('no JSON in Claude response [stop=' + (data.stop_reason||'') + ' type=' + (data.content?.[0]?.type||'') + ' head=' + text.slice(0,80).replace(/\s+/g,' ') + ']');
   const j = raw.slice(start);
   try { return JSON.parse(j); }
   catch(pe) {
