@@ -26,7 +26,7 @@ export async function onRequestGet({ request, env }) {
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set('etag', obj.httpEtag);
-  headers.set('cache-control', 'public, max-age=31536000, immutable');
+  headers.set('cache-control', 'private, max-age=31536000, immutable'); // 🔐 로그인 필요 → 공유 캐시 금지
 
   if (url.searchParams.get('dl') === '1') {
     const origName = obj.customMetadata?.origName;

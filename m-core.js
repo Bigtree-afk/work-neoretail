@@ -179,6 +179,7 @@
     return { ok: true, name: u.name, role };
   }
   function _mobileLogout() {
+    try { if (typeof window.nsServerLogout === 'function') window.nsServerLogout(); } catch (_) {}
     try { localStorage.removeItem('ns_auth'); } catch (_) {}
     try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (_) {}
   }
@@ -209,14 +210,20 @@
 
     const showErr = (m) => { const e = document.getElementById('nsGateErr'); if (e) { e.innerHTML = m; e.style.display = ''; } };
 
-    document.getElementById('nsGateDevBtn').onclick = function () {
-      const email = prompt('회사 구글 계정 이메일을 입력하세요:', '');
-      if (!email || !email.includes('@')) return;
-      const name = prompt('표시 이름:', email.split('@')[0]) || email.split('@')[0];
-      const r = _loginWithGoogleProfile({ email: email.trim().toLowerCase(), name: name.trim(), picture: '' });
-      if (!r || !r.ok) { showErr(r && r.reason === 'not_allowed' ? '❌ ' + email + ' 계정은 등록되지 않았습니다.' : '로그인 실패'); return; }
-      location.reload();
-    };
+    // 🔐 서버 로그인 도입(2026-12-16) — 이메일만 입력하는 로그인은 서버가 확인할 수 없어 없앰.
+    //   구글 로그인이 막히는 LINE 인앱 브라우저 등에서는 외부 브라우저로 열도록 안내.
+    (function () {
+      const fb = document.getElementById('nsGateFallback');
+      if (!fb) return;
+      const inLine = typeof window.nsIsLineInApp === 'function' && window.nsIsLineInApp();
+      const ext = typeof window.nsExternalBrowserUrl === 'function' ? window.nsExternalBrowserUrl() : location.href;
+      fb.innerHTML = inLine
+        ? '<a href="' + ext.replace(/"/g, '&quot;') + '" style="display:inline-block;background:rgba(59,130,246,.18);color:#fff;border:1px solid #3B82F6;border-radius:8px;padding:11px 18px;font-size:13px;font-weight:800;text-decoration:none">🌐 외부 브라우저로 열기</a><div style="font-size:11px;color:#94A3B8;margin-top:7px;line-height:1.5">LINE 안에서는 구글 로그인이 막힐 수 있어요.<br>크롬·사파리에서 열어 로그인하세요.</div>'
+        : '<div style="font-size:11px;color:#94A3B8;line-height:1.5">구글 로그인 버튼이 안 보이면<br>크롬·사파리 같은 일반 브라우저에서 열어 주세요.</div>';
+    })();
+    if (typeof window.nsAuthKickedNotice === 'function' && window.nsAuthKickedNotice()) {
+      showErr('보안을 위해 다시 로그인해 주세요. (한 번만 하면 30일 유지)');
+    }
 
     let _gBtnRendered = false;
     function renderGoogleBtn() {
@@ -234,9 +241,19 @@
               if (!resp || !resp.credential) { showErr('구글 로그인 응답이 비어 있습니다.'); return; }
               const info = _decodeJwt(resp.credential);
               if (!info || !info.email) { showErr('구글 토큰 해석 실패'); return; }
-              const r = _loginWithGoogleProfile({ email: info.email, name: info.name || info.given_name || info.email.split('@')[0], picture: info.picture || '' });
-              if (!r || !r.ok) { showErr(r && r.reason === 'not_allowed' ? '❌ ' + info.email + ' 계정은 등록되지 않았습니다.<br>관리자에게 권한을 요청하세요.' : '로그인 실패'); return; }
-              location.reload();
+              // 🔐 서버 로그인 먼저 (세션 쿠키) — 서버가 서명·화이트리스트 확인
+              const sl = typeof window.nsServerLogin === 'function'
+                ? window.nsServerLogin(resp.credential)
+                : Promise.resolve({ ok: false, message: '로그인 스크립트를 불러오지 못했습니다. 새로고침 해 주세요.' });
+              sl.then(function (s) {
+                if (!s || !s.ok) { showErr('❌ ' + ((s && s.message) || '로그인 실패')); return; }
+                const em = String(s.email || info.email).toLowerCase();
+                const list = _getAllowedEmails().map(x => String(x).toLowerCase());
+                if (!list.includes(em)) { list.push(em); try { localStorage.setItem('ns_allowed_emails', JSON.stringify(list)); } catch (_) {} }
+                const r = _loginWithGoogleProfile({ email: info.email, name: info.name || info.given_name || info.email.split('@')[0], picture: info.picture || '' });
+                if (!r || !r.ok) { showErr(r && r.reason === 'not_allowed' ? '❌ ' + info.email + ' 계정은 등록되지 않았습니다.<br>관리자에게 권한을 요청하세요.' : '로그인 실패'); return; }
+                location.reload();
+              });
             },
             auto_select: false, ux_mode: 'popup',
           });

@@ -953,10 +953,27 @@
       if (errEl) { errEl.textContent = '구글 토큰 해석 실패'; errEl.style.display = ''; }
       return;
     }
-    loginWithGoogleProfile({
-      email: info.email,
-      name: info.name || info.given_name || info.email.split('@')[0],
-      picture: info.picture || ''
+    // 🔐 서버 로그인 — 서버가 Google 서명·화이트리스트를 확인하고 세션 쿠키를 발급 (auth-guard.js)
+    const serverLogin = (typeof window.nsServerLogin === 'function')
+      ? window.nsServerLogin(resp.credential)
+      : Promise.resolve({ ok: false, message: '로그인 스크립트(auth-guard.js)를 불러오지 못했습니다. 새로고침 해 주세요.' });
+    serverLogin.then(r => {
+      if (!r || !r.ok) {
+        if (errEl) { errEl.textContent = '❌ ' + ((r && r.message) || '로그인 실패'); errEl.style.display = ''; }
+        try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch {}
+        return;
+      }
+      // 서버가 허용한 계정 → 로컬 화이트리스트에도 반영 (새 기기 첫 로그인 대비)
+      const em = (r.email || info.email).toLowerCase();
+      const list = getAllowedEmails().map(x => x.toLowerCase());
+      if (!list.includes(em)) { list.push(em); saveAllowedEmails(list); }
+      loginWithGoogleProfile({
+        email: info.email,
+        name: info.name || info.given_name || info.email.split('@')[0],
+        picture: info.picture || ''
+      });
+      // 로그인 전엔 직원 목록을 못 받으므로 로그인 직후 다시 동기화
+      setTimeout(() => { try { pullCloudWhitelist(); } catch(e){} }, 300);
     });
   }
 
@@ -1146,6 +1163,10 @@
 
   // 개발자 모드: Client ID 미설정 시 이메일 수동 입력으로 로그인
   function devQuickLogin() {
+    // 🔐 서버 로그인 도입 후: 이메일만으로는 서버 세션을 받을 수 없음 → 데이터 동기화가 막힘
+    alert('이메일 입력 로그인은 더 이상 서버에서 인정되지 않습니다.\n관리자 페이지에서 Google Client ID 를 등록한 뒤 Google 로그인을 사용하세요.\n(Client ID 등록은 SYNC_SECRET 토큰으로 계속 가능합니다)');
+    return;
+    // eslint-disable-next-line no-unreachable
     const email = prompt('구글 계정 이메일을 입력하세요 (개발자 모드):', 'zoolex@gmail.com');
     if (!email || !email.includes('@')) return;
     const name = prompt('표시 이름:', email.split('@')[0]) || email.split('@')[0];
@@ -1161,6 +1182,7 @@
   }
 
   function doLogout() {
+    try { if (typeof window.nsServerLogout === 'function') window.nsServerLogout(); } catch {}
     setAuthState(null);
     closeModal('adminModal');
     try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch {}
@@ -1181,6 +1203,13 @@
       document.body.classList.add('auth-required');
       showModal('loginModal');
       setTimeout(initGoogleSignIn, 150);
+      // 🔐 서버 세션 만료로 튕겨나온 경우 안내
+      try {
+        if (typeof window.nsAuthKickedNotice === 'function' && window.nsAuthKickedNotice()) {
+          const errEl = document.getElementById('loginError');
+          if (errEl) { errEl.textContent = '보안을 위해 다시 로그인해 주세요. (한 번만 하면 30일 유지)'; errEl.style.display = ''; }
+        }
+      } catch {}
     }
   }
 
