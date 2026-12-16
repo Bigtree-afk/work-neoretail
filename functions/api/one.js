@@ -28,6 +28,23 @@ function json(obj, status = 200, extra = {}) {
   });
 }
 
+let _treeMemo = null; // { raw, etag, bodyStr }
+
+// json() 과 같은 헤더로, 이미 직렬화된 본문을 그대로 보낸다
+function rawJson(bodyStr, status = 200, extra = {}) {
+  return new Response(bodyStr, {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'content-type, if-none-match',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-expose-headers': 'ETag',
+      ...extra,
+    },
+  });
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === 'OPTIONS') return json({}, 204);
@@ -41,12 +58,18 @@ export async function onRequest(context) {
       return json({ page: raw ? JSON.parse(raw) : null });
     }
     const raw = await env.STORES_KV.get(TREE_KEY);
-    const data = raw ? JSON.parse(raw) : { tree: null, updatedAt: 0 };
-    const etag = '"' + (data.updatedAt || '0') + '"';
+    // ⚡ CPU 절감 — 20초 폴링마다 트리 전체를 parse 하던 것을, 원문이 직전과 같으면 건너뛴다
+    //   (같은 isolate 안에서 직전 ETag·본문 재사용). 다르면 예전과 똑같이 만든다.
+    let memo = _treeMemo;
+    if (!memo || memo.raw !== raw) {
+      const data = raw ? JSON.parse(raw) : { tree: null, updatedAt: 0 };
+      memo = _treeMemo = { raw, etag: '"' + (data.updatedAt || '0') + '"', bodyStr: JSON.stringify(data) };
+    }
+    const etag = memo.etag;
     if (request.headers.get('if-none-match') === etag) {
       return new Response(null, { status: 304, headers: { etag, 'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag' } });
     }
-    return json(data, 200, { etag });
+    return rawJson(memo.bodyStr, 200, { etag });
   }
 
   if (request.method === 'POST') {
