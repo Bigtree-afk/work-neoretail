@@ -635,7 +635,13 @@ ${chatBlob.slice(0, 8000)}`;
   }
 }
 
-export async function onRequestGet({ env }) {
+/* GET: 큐 상태 숫자 — 관리 화면의 '큐 상태' 버튼용. 로그인한 직원만 */
+export async function onRequestGet({ env, data }) {
+  if (!(data && (data.nsUser || data.nsService))) {
+    return new Response(JSON.stringify({ error:'login_required', message:'로그인이 필요합니다' }), {
+      status:401, headers:{ 'content-type':'application/json; charset=utf-8', 'cache-control':'no-store', 'x-ns-auth':'required' }
+    });
+  }
   if (!env.STORES_KV) return json({ error:'KV not bound' }, 500);
   const lastRun = Number(await env.STORES_KV.get(LASTRUN_KEY) || '0');
   const queue = (await env.STORES_KV.get(RAW_KEY, 'json')) || { items: [] };

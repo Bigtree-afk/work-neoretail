@@ -101,10 +101,17 @@ async function verifySignature(secret, bodyText, sigHeader) {
   } catch(e) { return false; }
 }
 
-/* GET 은 LINE 측 헬스체크 / 디버그용 */
-export async function onRequestGet({ env, request }) {
+/* GET 은 LINE 측 헬스체크 / 디버그용
+ * ?peek=1 은 최근 LINE 메시지 5건을 보여주므로 로그인한 직원(또는 SYNC_SECRET)만 허용.
+ * (이 경로는 LINE 서버용이라 _middleware 가 로그인 없이 통과시키지만, 쿠키가 있으면 data.nsUser 를 채워 줌) */
+export async function onRequestGet({ env, request, data }) {
   const url = new URL(request.url);
   if (url.searchParams.get('peek')) {
+    if (!(data && (data.nsUser || data.nsService === 'sync') || isSyncBearer(request, env))) {
+      return new Response(JSON.stringify({ error: 'login_required', message: '로그인이 필요합니다' }), {
+        status: 401, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-ns-auth': 'required' }
+      });
+    }
     if (!env.STORES_KV) return new Response('KV not bound', { status:500 });
     const cur = (await env.STORES_KV.get(QUEUE_KEY, 'json')) || { items: [] };
     return new Response(JSON.stringify({ queueLen: cur.items.length, lastN: cur.items.slice(-5) }), {
@@ -112,4 +119,9 @@ export async function onRequestGet({ env, request }) {
     });
   }
   return new Response('LINE webhook endpoint ready', { status: 200 });
+}
+
+function isSyncBearer(request, env) {
+  const h = request.headers.get('authorization') || '';
+  return !!(env.SYNC_SECRET && h.startsWith('Bearer ') && h.slice(7).trim() === String(env.SYNC_SECRET));
 }
