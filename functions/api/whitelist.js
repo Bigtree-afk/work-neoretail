@@ -1,16 +1,21 @@
 /**
  * 직원 이메일 화이트리스트 — 클라우드 동기화
  *
- *   GET  /api/whitelist         → 누구나 조회 가능 (이메일 목록 + 표시용 이름·직책·전화)
+ *   GET  /api/whitelist         → 로그인 후: 이메일 목록 + 표시용 이름·직책·전화
+ *                                 로그인 전: googleClientId 만 (limited:true)
  *   POST /api/whitelist         → Authorization: Bearer <SYNC_SECRET>
  *      body: { emails: string[], users?: [{email, name, title, phone}], updatedAt? }
  *
  * 저장 위치: STORES_KV 의 키 "whitelist"
  *   { emails: [...], users: [...], updatedAt: ISO8601 }
  */
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ env, data: ctx }) {
   if (!env.STORES_KV) return json({ emails: [], users: [], error: 'KV not bound' }, 200);
   const data = (await env.STORES_KV.get('whitelist', 'json')) || { emails: [], users: [] };
+  // 🔐 로그인 전에는 Google 로그인 버튼에 필요한 Client ID 만 (직원 이메일·전화는 숨김)
+  if (!(ctx && (ctx.nsUser || ctx.nsService))) {
+    return json({ emails: [], users: [], googleClientId: data.googleClientId || '', limited: true }, 200);
+  }
   return json(data, 200);
 }
 

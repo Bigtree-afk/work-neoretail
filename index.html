@@ -10,6 +10,7 @@
      - ?desktop=clear → force_desktop 토글 제거 후 자동 판정
      - 화면 폭 ≤768 OR 모바일/태블릿 UA → /m/ 으로 redirect
      문제 발생 시 if(true) → if(false) 한 줄만 되돌리면 비활성화. -->
+<script src="/auth-guard.js?v=2026-12-16-server-auth"></script>
 <script>
   (function(){
     if (true) {
@@ -3942,12 +3943,12 @@
 <!-- app.js 를 4,000줄 가드레일 준수 위해 순서 세그먼트로 분할 로드 (concat == 옛 app.js, defer 순서보존) -->
 <script src="/app/app-01.js?v=2026-08-18-storemgmt" defer></script>
 <script src="/app/app-02.js?v=2026-08-18-store-prefix" defer></script>
-<script src="/app/app-03.js?v=2026-08-13-equip-recover" defer></script>
+<script src="/app/app-03.js?v=2026-12-16-server-auth" defer></script>
 <script src="/app/app-04.js?v=2026-07-31-supplies-eq" defer></script>
 <script src="/app/app-05.js?v=2026-08-18-storemgmt" defer></script>
 <script src="/app/app-06.js?v=2026-07-31-dash-eap" defer></script>
 <script src="/app/app-07.js?v=2026-08-13-supplies-eq2" defer></script>
-<script src="/app/app-08.js?v=2026-08-18-storemgmt" defer></script>
+<script src="/app/app-08.js?v=2026-12-16-server-auth" defer></script>
 <script src="/app/supplies-reg.js?v=2026-08-13-eq-store" defer></script>
 <script src="/app/eapproval.js?v=2026-11-05-copydel3" defer></script>
 </body>
