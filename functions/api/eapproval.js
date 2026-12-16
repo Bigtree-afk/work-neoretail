@@ -36,27 +36,39 @@ export async function onRequestGet({ request, env }) {
       return new Response(JSON.stringify({ attachment: a }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
     }
   } catch (_) {}
-  const docsRaw = await safeGetJson(env, DOCS_KEY, { docs: [] });
-  const docs = Array.isArray(docsRaw) ? docsRaw : (Array.isArray(docsRaw?.docs) ? docsRaw.docs : []);
-  const config = (await safeGetJson(env, CFG_KEY, {})) || {};
-  const fundRaw = await safeGetJson(env, FUND_KEY, { fund: [] });
-  const fund = Array.isArray(fundRaw) ? fundRaw : (Array.isArray(fundRaw?.fund) ? fundRaw.fund : []);
-  const delReg = await safeGetJson(env, DEL_KEY, []);
-  const deleted = Array.isArray(delReg) ? delReg.map(e => (e && e.id) ? String(e.id) : '').filter(Boolean) : [];
-  const resyncToken = (await env.STORES_KV.get('resync_token')) || '';
+  // ⚡ CPU 절감 (무료 플랜 요청당 10ms) — 15초 폴링 대부분은 데이터가 그대로다.
+  //   같은 isolate 안에서 KV 원문 5개가 직전과 같으면 직전 응답 본문·ETag 를 재사용
+  //   (parse/stringify/해시 생략). 하나라도 다르면 예전과 똑같이 다시 만든다.
+  const raws = await Promise.all(_GET_KEYS.map((k) => env.STORES_KV.get(k)));
+  let memo = _getMemo;
+  if (!memo || memo.raws.some((r, i) => r !== raws[i])) {
+    const [docsTxt, cfgTxt, fundTxt, delTxt, tokTxt] = raws;
+    const docsRaw = safeParseJson(docsTxt, { docs: [] });
+    const docs = Array.isArray(docsRaw) ? docsRaw : (Array.isArray(docsRaw?.docs) ? docsRaw.docs : []);
+    const config = (safeParseJson(cfgTxt, {})) || {};
+    const fundRaw = safeParseJson(fundTxt, { fund: [] });
+    const fund = Array.isArray(fundRaw) ? fundRaw : (Array.isArray(fundRaw?.fund) ? fundRaw.fund : []);
+    const delReg = safeParseJson(delTxt, []);
+    const deleted = Array.isArray(delReg) ? delReg.map(e => (e && e.id) ? String(e.id) : '').filter(Boolean) : [];
+    const resyncToken = tokTxt || '';
 
-  const out = { docs, config, fund, deleted, resyncToken };
-  const bodyStr = JSON.stringify(out);
-  const etag = '"' + etagHash(bodyStr) + '"';
+    const out = { docs, config, fund, deleted, resyncToken };
+    const bodyStr = JSON.stringify(out);
+    memo = _getMemo = { raws, bodyStr, etag: '"' + etagHash(bodyStr) + '"' };
+  }
+  const etag = memo.etag;
   if (request && request.headers.get('If-None-Match') === etag) {
     return new Response(null, { status: 304, headers: {
       'cache-control': 'no-store', 'access-control-allow-origin': '*',
       'access-control-expose-headers': 'ETag', 'etag': etag } });
   }
-  return new Response(bodyStr, { status: 200, headers: {
+  return new Response(memo.bodyStr, { status: 200, headers: {
     'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
     'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag', 'etag': etag } });
 }
+
+let _getMemo = null; // { raws:[...], bodyStr, etag }
+const _GET_KEYS = [DOCS_KEY, CFG_KEY, FUND_KEY, DEL_KEY, 'resync_token'];
 
 export async function onRequestPost({ request, env }) {
   try {
@@ -189,6 +201,20 @@ export async function onRequestPost({ request, env }) {
     return json(result, 200);
   } catch (e) {
     return json({ error: 'handler_exception', detail: String(e), stack: e?.stack || '' }, 500);
+  }
+}
+
+// safeGetJson 과 같은 규칙으로 이미 읽은 원문을 해석 (없거나 null → fallback, BOM 제거 후 재시도)
+function safeParseJson(raw, fallback) {
+  if (raw == null) return fallback;
+  try {
+    const v = JSON.parse(raw);
+    return v == null ? fallback : v;
+  } catch (e) {
+    try {
+      const cleaned = raw.replace(/^\uFEFF/, '').trim();
+      return cleaned ? JSON.parse(cleaned) : fallback;
+    } catch (_) { return fallback; }
   }
 }
 

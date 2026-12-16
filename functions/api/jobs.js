@@ -8,54 +8,63 @@
  * 저장 위치: STORES_KV 의 키 "jobs"
  *   { jobs: [...], updatedAt: ISO8601 }
  */
+// ⚡ CPU 절감 (무료 플랜 요청당 10ms) — 같은 isolate 안에서 KV 원문 5개가 직전과 같으면
+//   직전에 만든 응답 본문·ETag 를 재사용 (jobs 수백 KB~MB 의 parse/stringify/해시 생략).
+//   하나라도 다르면 예전과 똑같이 다시 만든다 → 응답·ETag 는 이전과 동일.
+let _getMemo = null; // { raws:[...], bodyStr, etag }
+const _GET_KEYS = ['jobs', 'deleted_jobs', 'deleted_threads', 'deleted_thread_children', 'resync_token'];
+
 export async function onRequestGet({ request, env }) {
   if (!env.STORES_KV) return json({ jobs: [], error: 'KV not bound' }, 200);
-  // 🛡 KV.get('...', 'json') 은 손상된 JSON (예: BOM 포함) 만나면 unhandled throw →
-  //   handler 가 500 / Cloudflare 1101 에러 반환. wrangler kv put 으로 직접 데이터를
-  //   넣는 경우 PowerShell WriteAllText 가 BOM 을 붙여서 깨질 위험 → try/catch 로 격리.
-  const safeGetJson = async (key, fallback) => {
-    try {
-      const v = await env.STORES_KV.get(key, 'json');
-      return v == null ? fallback : v;
-    } catch (e) {
-      console.warn(`[jobs GET] KV.get('${key}', 'json') 실패:`, e?.message || e);
-      // text 로 재시도 — BOM 제거 후 parse 가능하면 사용
-      try {
-        const raw = await env.STORES_KV.get(key);
-        if (!raw) return fallback;
-        const cleaned = raw.replace(/^﻿/, '').trim();
-        return cleaned ? JSON.parse(cleaned) : fallback;
-      } catch (_) {
-        return fallback;
-      }
-    }
-  };
-  const data = await safeGetJson('jobs', { jobs: [] });
-  // 🪦 deleted_jobs 레지스트리 포함 — 클라이언트가 자기 localStorage 정리에 사용
-  //    형식: [{ id, deletedAt, reason }]
-  const deleted = await safeGetJson('deleted_jobs', []);
-  // 🪦 deleted_threads — thread 단위 부활 차단 레지스트리 (보강 B, 2026-05-28)
-  //    형식: [{ threadId, jobId, deletedAt, reason }]
-  //    한 PC 에서 ROOT/child 를 삭제하면 다른 PC 도 자동 차단됨 (admin token 무관)
-  const deletedThreads = await safeGetJson('deleted_threads', []);
-  // 🪦 deleted_thread_children — ROOT 삭제 시 자식까지 차단 (parentId 매칭)
-  const deletedThreadChildren = await safeGetJson('deleted_thread_children', []);
-  // 🔁 resync_token — 데이터 대규모 변경 시 모든 클라이언트 force-resync 트리거
-  const resyncToken = (await env.STORES_KV.get('resync_token')) || '';
-  const out = (data && typeof data === 'object' && !Array.isArray(data))
-    ? { ...data, deleted, deletedThreads, deletedThreadChildren, resyncToken }
-    : { jobs: Array.isArray(data) ? data : [], deleted, deletedThreads, deletedThreadChildren, resyncToken };
-  // ⚡ ETag/304 — 변경 없으면 본문(jobs 등 수백 KB) 재전송 회피 (If-None-Match)
-  const bodyStr = JSON.stringify(out);
-  const etag = '"' + _etagHash(bodyStr) + '"';
-  if (request && request.headers.get('If-None-Match') === etag) {
+  const raws = await Promise.all(_GET_KEYS.map((k) => env.STORES_KV.get(k)));
+  let memo = _getMemo;
+  if (!memo || memo.raws.some((r, i) => r !== raws[i])) {
+    const [jobsRaw, delRaw, delThRaw, delChRaw, tokRaw] = raws;
+    // 🛡 손상된 JSON (예: BOM 포함) 은 throw 하지 않고 BOM 제거 후 재시도 → 실패 시 fallback
+    //   (PowerShell WriteAllText 로 wrangler kv put 한 값에 BOM 이 붙는 경우)
+    const data = _safeParse('jobs', jobsRaw, { jobs: [] });
+    // 🪦 deleted_jobs 레지스트리 포함 — 클라이언트가 자기 localStorage 정리에 사용
+    //    형식: [{ id, deletedAt, reason }]
+    const deleted = _safeParse('deleted_jobs', delRaw, []);
+    // 🪦 deleted_threads — thread 단위 부활 차단 레지스트리 (보강 B, 2026-05-28)
+    //    형식: [{ threadId, jobId, deletedAt, reason }]
+    const deletedThreads = _safeParse('deleted_threads', delThRaw, []);
+    // 🪦 deleted_thread_children — ROOT 삭제 시 자식까지 차단 (parentId 매칭)
+    const deletedThreadChildren = _safeParse('deleted_thread_children', delChRaw, []);
+    // 🔁 resync_token — 데이터 대규모 변경 시 모든 클라이언트 force-resync 트리거
+    const resyncToken = tokRaw || '';
+    const out = (data && typeof data === 'object' && !Array.isArray(data))
+      ? { ...data, deleted, deletedThreads, deletedThreadChildren, resyncToken }
+      : { jobs: Array.isArray(data) ? data : [], deleted, deletedThreads, deletedThreadChildren, resyncToken };
+    // ⚡ ETag/304 — 변경 없으면 본문(jobs 등 수백 KB) 재전송 회피 (If-None-Match)
+    const bodyStr = JSON.stringify(out);
+    memo = _getMemo = { raws, bodyStr, etag: '"' + _etagHash(bodyStr) + '"' };
+  }
+  if (request && request.headers.get('If-None-Match') === memo.etag) {
     return new Response(null, { status: 304, headers: {
       'cache-control': 'no-store', 'access-control-allow-origin': '*',
-      'access-control-expose-headers': 'ETag', 'etag': etag } });
+      'access-control-expose-headers': 'ETag', 'etag': memo.etag } });
   }
-  return new Response(bodyStr, { status: 200, headers: {
+  return new Response(memo.bodyStr, { status: 200, headers: {
     'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
-    'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag', 'etag': etag } });
+    'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag', 'etag': memo.etag } });
+}
+
+// 예전 safeGetJson 과 같은 규칙: 없거나 null 이면 fallback, 깨진 JSON 은 BOM 제거 후 재시도
+function _safeParse(key, raw, fallback) {
+  if (raw == null) return fallback;
+  try {
+    const v = JSON.parse(raw);
+    return v == null ? fallback : v;
+  } catch (e) {
+    console.warn(`[jobs GET] KV '${key}' JSON 파싱 실패:`, e?.message || e);
+    try {
+      const cleaned = raw.replace(/^\uFEFF/, '').trim();
+      return cleaned ? JSON.parse(cleaned) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
 }
 
 // djb2-xor + 길이 — 변경감지용 ETag(충돌 무해)
