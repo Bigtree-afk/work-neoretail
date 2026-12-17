@@ -17,9 +17,6 @@ export async function onRequestGet(context) {
   const { env } = context;
   if (!env.STORES_KV) return json({ jobs: [], error: 'KV not bound' }, 200);
   return kvBundleGet(context, 'jobs', _GET_KEYS, ([jobsRaw, delRaw, delThRaw, delChRaw, tokRaw]) => {
-    // 🛡 손상된 JSON (예: BOM 포함) 은 throw 하지 않고 BOM 제거 후 재시도 → 실패 시 fallback
-    //   (PowerShell WriteAllText 로 wrangler kv put 한 값에 BOM 이 붙는 경우)
-    const data = _safeParse('jobs', jobsRaw, { jobs: [] });
     // 🪦 deleted_jobs 레지스트리 포함 — 클라이언트가 자기 localStorage 정리에 사용
     //    형식: [{ id, deletedAt, reason }]
     const deleted = _safeParse('deleted_jobs', delRaw, []);
@@ -30,11 +27,47 @@ export async function onRequestGet(context) {
     const deletedThreadChildren = _safeParse('deleted_thread_children', delChRaw, []);
     // 🔁 resync_token — 데이터 대규모 변경 시 모든 클라이언트 force-resync 트리거
     const resyncToken = tokRaw || '';
+    // 🛡 손상된 JSON (예: BOM 포함) 은 throw 하지 않고 BOM 제거 후 재시도 → 실패 시 fallback
+    //   (PowerShell WriteAllText 로 wrangler kv put 한 값에 BOM 이 붙는 경우)
+    const data = _safeParse('jobs', jobsRaw, { jobs: [] });
     const out = (data && typeof data === 'object' && !Array.isArray(data))
       ? { ...data, deleted, deletedThreads, deletedThreadChildren, resyncToken }
       : { jobs: Array.isArray(data) ? data : [], deleted, deletedThreads, deletedThreadChildren, resyncToken };
     return JSON.stringify(out);
-  });
+  }, _spliceJobsBytes);
+}
+
+// ⚡ 빠른 길 (2026-12-17) — KV 의 jobs 원문이 POST 가 쓴 모양({"jobs":[...],...})이면 2.7MB 를
+//   글자로 풀거나(parse) 다시 쓰지(stringify) 않고, 원문 바이트의 끝 '}' 앞에 꼬리 키만 이어 붙인다.
+//   예전 결과 JSON.stringify({ ...data, deleted, deletedThreads, deletedThreadChildren, resyncToken }) 와
+//   뜻이 같다 (JSON.stringify 로 만든 원문은 parse→stringify 해도 그대로라 보통은 바이트까지 같음.
+//   data 에 같은 이름 키가 이미 있어도 JSON.parse 는 마지막 값을 쓰므로 뜻이 같다).
+//   모양이 다르면(배열·BOM·빈 값 등) null → 예전 방식(build) 그대로.
+const _PREFIX = new TextEncoder().encode('{"jobs":[');
+const _tdec = new TextDecoder();
+const _tenc = new TextEncoder();
+function _spliceJobsBytes(bufs) {
+  const [jobsBuf, delBuf, delThBuf, delChBuf, tokBuf] = bufs;
+  if (!jobsBuf || jobsBuf.byteLength < _PREFIX.length + 2) return null;
+  const raw = new Uint8Array(jobsBuf);
+  for (let i = 0; i < _PREFIX.length; i++) if (raw[i] !== _PREFIX[i]) return null;
+  if (raw[raw.length - 1] !== 125 /* } */) return null;
+  const txt = (b) => (b == null ? null : _tdec.decode(b));
+  const tail = {
+    deleted: _safeParse('deleted_jobs', txt(delBuf), []),
+    deletedThreads: _safeParse('deleted_threads', txt(delThBuf), []),
+    deletedThreadChildren: _safeParse('deleted_thread_children', txt(delChBuf), []),
+    resyncToken: txt(tokBuf) || '',
+  };
+  let t = '';
+  for (const k of ['deleted', 'deletedThreads', 'deletedThreadChildren', 'resyncToken']) {
+    t += ',' + JSON.stringify(k) + ':' + JSON.stringify(tail[k]);
+  }
+  const tb = _tenc.encode(t + '}');
+  const out = new Uint8Array(raw.length - 1 + tb.length);
+  out.set(raw.subarray(0, raw.length - 1), 0);
+  out.set(tb, raw.length - 1);
+  return out;
 }
 
 // 예전 safeGetJson 과 같은 규칙: 없거나 null 이면 fallback, 깨진 JSON 은 BOM 제거 후 재시도
@@ -182,11 +215,20 @@ export async function onRequestPost({ request, env }) {
       ? existingRaw
       : (Array.isArray(existingRaw?.jobs) ? existingRaw.jobs : []);
     const byId = new Map();
+    let existingCleaned = 0;
     for (const j of existingArr) {
       if (j && j.id && !deletedIds.has(String(j.id))) {
         // 🪦 cloud 의 기존 job thread 도 deleted_threads 필터 적용 (cleanup 효과)
-        const clone = { ...j, thread: filterThread(j.thread) };
-        byId.set(String(j.id), clone);
+        // ⚡ 걸러낼 thread 항목이 없으면 복사하지 않고 그대로 씀 (결과 같음, CPU 절감)
+        const ft = filterThread(j.thread);
+        if (Array.isArray(j.thread) && ft.length !== j.thread.length) {
+          byId.set(String(j.id), { ...j, thread: ft });
+          existingCleaned++;
+        } else {
+          byId.set(String(j.id), j);   // thread 가 배열이 아니면 filterThread 도 그대로 돌려줌 → 내용 같음
+        }
+      } else if (j && j.id) {
+        existingCleaned++;   // 삭제 레지스트리로 빠지는 기존 job
       }
     }
     let kept = 0, replaced = 0, added = 0;
@@ -228,6 +270,14 @@ export async function onRequestPost({ request, env }) {
       }
     }
     const merged = [...byId.values()];
+    // ⚡ 바뀐 게 하나도 없으면 KV 를 다시 쓰지 않는다 — 2.7MB 직렬화·KV 쓰기 한도·
+    //   모든 기기의 전체 재다운로드(ETag 변경)를 아낀다. 응답 모양은 같고 unchanged:true 만 추가.
+    if (added === 0 && replaced === 0 && existingCleaned === 0 && !Array.isArray(existingRaw)
+        && Array.isArray(existingRaw?.jobs) && merged.length === existingArr.length) {
+      return json({ ok: true, count: merged.length, added, replaced, kept,
+                     rejectedDeleted: rejected,
+                     newThreadTombs, newChildTombs, newJobTombs, unchanged: true }, 200);
+    }
     const serialized = JSON.stringify({ jobs: merged, updatedAt: new Date().toISOString() });
     if (serialized.length > 25_000_000) return json({ error: 'payload too large', size: serialized.length }, 413);
 
