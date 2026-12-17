@@ -1839,45 +1839,24 @@
           <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
         </div>
 
-        <!-- 분석 완료 결과 (숨김) -->
+        <!-- 분석 결과 (숨김) — 내용은 app-02.js 가 채움 -->
         <div id="aiResult" style="display:none;background:#fff;border-radius:10px;padding:12px 14px;margin-top:10px;border:1px solid #A7F3D0">
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
-            <span style="font-size:15px">✅</span>
-            <span style="font-size:12px;font-weight:700;color:#065F46">7개 항목을 자동으로 읽었습니다 — 아래 양식에 반영됨</span>
+            <span style="font-size:15px" id="aiResultIcon">✅</span>
+            <span style="font-size:12px;font-weight:700;color:#065F46" id="aiResultTitle"></span>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px">
-            <span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ 점포명</span>
-            <span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ 대표자</span>
-            <span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ 주소</span>
-            <span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ 연락처</span>
-            <span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ 개업일</span>
-            <span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:6px;font-weight:600">⚠ 사업자번호 확인필요</span>
-            <span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:6px;font-weight:600">⚠ 터미널ID 미확인</span>
-          </div>
-          <div style="margin-top:8px;font-size:11px;color:var(--gray-400)">⚠ 표시 항목은 직접 확인 후 수정하세요</div>
+          <div id="aiResultBadges" style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px"></div>
+          <div id="aiResultNote" style="margin-top:8px;font-size:11px;color:var(--gray-400)"></div>
         </div>
 
-        <!-- 미리보기 썸네일 (숨김) -->
+        <!-- 미리보기 — 실제 붙여넣은/선택한 이미지 (숨김) -->
         <div id="previewThumb" style="display:none;margin-top:10px;border-radius:8px;overflow:hidden;border:1px solid #C7D2FE;position:relative">
           <div style="background:#1E1E2E;padding:8px 12px;display:flex;align-items:center;gap:8px;font-size:11px;color:#A5B4FC">
-            <span>🖼️</span><span id="captureSourceLabel">이카운트 — 거래처 상세</span>
+            <span>🖼️</span><span id="captureSourceLabel">캡처 이미지</span>
             <button onclick="resetCapture()" style="margin-left:auto;background:none;border:none;color:#818CF8;cursor:pointer;font-size:11px">✕ 다시 캡처</button>
           </div>
-          <!-- 이카운트 화면 시뮬레이션 -->
-          <div style="background:#F8F9FA;padding:12px 16px;font-size:11px;font-family:monospace;color:#374151;line-height:1.8;border-top:1px solid #E5E7EB">
-            <div style="display:flex;gap:20px;flex-wrap:wrap">
-              <div><span style="color:#9CA3AF">거래처명:</span> <b style="color:#1D4ED8">웰빙마트 고양점</b></div>
-              <div><span style="color:#9CA3AF">대표자:</span> <b>이정민</b></div>
-              <div><span style="color:#9CA3AF">사업자:</span> <b>123-45-<span style="background:#FEF3C7">67890</span></b></div>
-            </div>
-            <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:4px">
-              <div><span style="color:#9CA3AF">주소:</span> <b>경기도 고양시 일산동구 장항동 856</b></div>
-              <div><span style="color:#9CA3AF">전화:</span> <b>031-900-0000</b></div>
-            </div>
-            <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:4px">
-              <div><span style="color:#9CA3AF">거래시작:</span> <b>2024-02-01</b></div>
-              <div><span style="color:#9CA3AF">업태:</span> <b>소매/마트</b></div>
-            </div>
+          <div style="background:#F8F9FA;border-top:1px solid #E5E7EB;max-height:260px;overflow:auto">
+            <img id="previewImg" alt="붙여넣은 캡처 이미지" style="display:block;max-width:100%;height:auto">
           </div>
         </div>
       </div>
@@ -2874,7 +2853,7 @@
         <div class="model-dot"></div>
         <div>
           <div style="font-size:13px;font-weight:800;color:#3730A3">Claude Sonnet</div>
-          <div style="font-size:10px;color:#6366F1;font-weight:500">claude-sonnet-4-5 · Anthropic</div>
+          <div style="font-size:10px;color:#6366F1;font-weight:500">claude-sonnet-5-5 · Anthropic</div>
         </div>
         <div style="margin-left:auto;font-size:11px;color:var(--gray-400)">스크린샷 분석 · 대시보드 AI</div>
       </div>
@@ -3062,7 +3041,7 @@
           <div class="model-dot"></div>
           <div>
             <div style="font-size:13px;font-weight:800;color:#3730A3">Claude Sonnet</div>
-            <div style="font-size:10px;color:#6366F1;font-weight:500">claude-sonnet-4-5 · Anthropic</div>
+            <div style="font-size:10px;color:#6366F1;font-weight:500">claude-sonnet-5-5 · Anthropic</div>
           </div>
           <div style="margin-left:auto;font-size:11px;color:var(--gray-400)">스크린샷 분석 · AI 해설</div>
         </div>
@@ -3942,7 +3921,7 @@
 <script src="/app/lunar.js?v=2026-07-06-lunar" defer></script>
 <!-- app.js 를 4,000줄 가드레일 준수 위해 순서 세그먼트로 분할 로드 (concat == 옛 app.js, defer 순서보존) -->
 <script src="/app/app-01.js?v=2026-08-18-storemgmt" defer></script>
-<script src="/app/app-02.js?v=2026-08-18-store-prefix" defer></script>
+<script src="/app/app-02.js?v=2026-12-17-capture-fix" defer></script>
 <script src="/app/app-03.js?v=2026-12-16-server-auth" defer></script>
 <script src="/app/app-04.js?v=2026-07-31-supplies-eq" defer></script>
 <script src="/app/app-05.js?v=2026-08-18-storemgmt" defer></script>
