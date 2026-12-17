@@ -3281,6 +3281,25 @@
   }
   window._mergeJobRecord = _mergeJobRecord;
 
+  // ⚡ 작업 델타 push 기준표 (2026-12-17) — "서버가 지금 가진 job" 의 지문(id → 길이:해시).
+  //   클라우드에서 작업을 받을 때마다 받은 그대로로 다시 채우고, push 성공 때 보낸 job 으로 갱신.
+  //   pushJobsToCloud 는 이 지문과 다른 job 만 보낸다 (서버는 안 보낸 job 을 그대로 유지 — omission ≠ 삭제).
+  //   예전엔 편집 하나·수신 한 번마다 2,300여 건(2.7MB) 전체를 POST → 서버 무료 플랜 CPU(10ms) 초과 503.
+  //   메모리 전용 — localStorage 용량 추가 없음. 새로고침하면 비고, 비어 있으면 첫 수신을 304 없이 받아 채움.
+  window._jobAckKey = window._jobAckKey || function(j) {
+    const s = JSON.stringify(j);
+    return s.length + ':' + window._fastHash(s);
+  };
+  function _seedJobsAck(cloudJobs) {
+    try {
+      const m = new Map();
+      for (const j of (Array.isArray(cloudJobs) ? cloudJobs : [])) {
+        if (j && j.id) m.set(String(j.id), window._jobAckKey(j));
+      }
+      window._jobsAck = m;
+    } catch(_) { window._jobsAck = null; }
+  }
+
   // 클라우드 ↔ 로컬 작업 동기화 — 다른 PC/모바일도 동일 작업 보이도록
   let _lastJobsAutoFetch = 0;
   async function syncJobsFromCloud(opts) {
@@ -3289,7 +3308,8 @@
     if (opts.auto) { const _n = Date.now(); if (_n - _lastJobsAutoFetch < 12000) return; _lastJobsAutoFetch = _n; }
     try {
       // ⚡ A-3 ETag/304 — 변경 없으면 본문(수백 KB) 재다운로드 회피
-      const _inm = (function(){ try { return localStorage.getItem('ns_jobs_etag') || ''; } catch { return ''; } })();
+      //   델타 push 기준표가 아직 없으면(새로고침 직후) 304 대신 본문을 받아 기준표를 채운다.
+      const _inm = !(window._jobsAck instanceof Map) ? '' : (function(){ try { return localStorage.getItem('ns_jobs_etag') || ''; } catch { return ''; } })();
       const res = await fetch('/api/jobs', { cache: 'no-store', headers: _inm ? { 'If-None-Match': _inm } : undefined });
       if (res.status === 304) return;   // 클라우드 변경 없음 → 그대로
       if (!res.ok) return;
@@ -3315,6 +3335,7 @@
         for (const id of delIds) { try { _addTombstone('job', id); } catch(_){} }
         // push 캐시 리셋
         window._lastJobsPushHash = null;
+        _seedJobsAck(cloudJobsRaw);   // ⚡ 서버가 가진 그대로 = 델타 push 기준
         // hub 자동 갱신
         try { if (typeof window._refreshAllHubsAfterThread === 'function') window._refreshAllHubsAfterThread(); } catch(_){}
         if (typeof showToast === 'function') showToast(`🔄 데이터 자동 정합화 (${clean.length}건)`);
@@ -3382,6 +3403,8 @@
       }
       window._bigSet('ns_jobs', JSON.stringify(merged));
       try { if (_newEtag) localStorage.setItem('ns_jobs_etag', _newEtag); } catch(_){}
+      // ⚡ 서버가 가진 그대로 = 델타 push 기준. 머지로 로컬이 달라진 job 만 다음 push 에 실림.
+      _seedJobsAck(cloud);
       // 🕐 머지 결과로 snapshot 갱신 — 다음 saveJobs 가 cloud-pulled job 을 "변경됨" 으로 오인 안 함
       try { _refreshJobsSnap(); } catch(_){}
       // 🩹 thread 완료건 status 자동 승격 (모바일과 동일) — status drift 통일

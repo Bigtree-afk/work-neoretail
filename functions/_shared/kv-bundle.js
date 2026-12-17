@@ -62,8 +62,11 @@ function getCache() {
  * @param {string} name     'jobs' | 'stores' | 'eapproval'
  * @param {string[]} keys   STORES_KV 키 목록
  * @param {(texts:(string|null)[]) => string} build  원문 문자열(없으면 null) → 응답 본문 문자열
+ * @param {(bufs:(ArrayBuffer|null)[]) => (Uint8Array|null)} [buildBytes]
+ *        선택: 원문 바이트로 바로 본문 바이트를 만든다 (큰 값을 글자로 풀지 않아 CPU 절감).
+ *        null 을 돌려주면 build(texts) 로 만든다.
  */
-export async function kvBundleGet(ctx, name, keys, build) {
+export async function kvBundleGet(ctx, name, keys, build, buildBytes) {
   const { request, env } = ctx;
   const bufs = await Promise.all(keys.map((k) => env.STORES_KV.get(k, 'arrayBuffer')));
   const etag = await fingerprint(name, bufs);
@@ -90,8 +93,14 @@ export async function kvBundleGet(ctx, name, keys, build) {
     } catch (_) {}
   }
 
-  const texts = bufs.map((b) => (b == null ? null : dec.decode(b)));
-  const bytes = enc.encode(build(texts));
+  let bytes = null;
+  if (typeof buildBytes === 'function') {
+    try { bytes = buildBytes(bufs); } catch (_) { bytes = null; }
+  }
+  if (!bytes) {
+    const texts = bufs.map((b) => (b == null ? null : dec.decode(b)));
+    bytes = enc.encode(build(texts));
+  }
   _memo.set(name, { etag, bytes });
   if (cache) {
     const put = cache.put(cacheKey, new Response(bytes, {
