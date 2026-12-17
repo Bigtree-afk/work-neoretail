@@ -1,23 +1,35 @@
 """
-이카운트 Open API → Cloudflare Worker(/api/sync) 거래처 동기화.
+이카운트 Open API → work.neoretail.net 매장 "없는 매장만 추가".
 
-매일 KST 07:00 Windows 작업 스케줄러로 실행.
+기존 매장은 절대 바꾸지 않는다. work 에 없는 거래처만 새 매장으로 추가한다.
+(예전에는 거래처 전체를 /api/sync 로 보내 기존 매장의 상호·주소·메모·상태까지 덮어썼다.)
+
+흐름:
+  1) 이카운트 로그인 → 거래처(GetBasicCust) 조회
+  2) GET /api/stores 로 work 매장의 거래처코드를 받아, 이미 있는 코드는 PC 에서 먼저 제외
+  3) 남은 거래처만 POST /api/stores-add-ecount 로 보냄
+     서버가 거래처코드·사업자번호·상호·삭제 기록으로 한 번 더 확인하고, 정말 없는 매장만 끝에 붙인다.
+  남은 거래처가 0건이면 서버에 쓰지 않는다.
+
+매일 KST 07:00 Windows 작업 스케줄러로 실행 (install_task.ps1).
 수기 실행: `python sync_ecount.py` 또는 `run_sync.bat`.
+미리보기:  `python sync_ecount.py --dry-run`  — 추가될 매장 목록만 보여주고 아무것도 저장하지 않음.
 
 환경변수 (.env 또는 OS):
   ECOUNT_COM_CODE        회사 코드
   ECOUNT_USER_ID         API 사용자 ID
   ECOUNT_API_CERT_KEY    테스트/운영 인증키
   ECOUNT_ZONE            (선택) zone 코드 — 비우면 Zone API로 자동 조회
-  SYNC_URL               기본 https://work.neoretail.net/api/sync
-  SYNC_SECRET            Cloudflare Worker와 공유하는 시크릿
+  WORK_BASE_URL          (선택) 기본 https://work.neoretail.net
+                         예전 SYNC_URL(…/api/sync)만 있으면 그 앞부분을 씀
+  SYNC_SECRET            work 사이트(Cloudflare)와 공유하는 시크릿
+  SYNC_DRY_RUN           (선택) 1 이면 --dry-run 과 같음
 """
 
 from __future__ import annotations
 import os
 import sys
 import json
-import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -215,70 +227,139 @@ def pick(d: dict, *keys: str, default: str = '') -> str:
     return default
 
 
-def map_to_store(c: dict, idx: int) -> dict:
-    """이카운트 응답 → 우리 점포 스키마 (ceo/tel/biz/addr/...)."""
+def map_to_store(c: dict) -> dict | None:
+    """이카운트 거래처 → 추가 요청용 매장 정보. 거래처코드·사업자번호가 모두 없으면 None.
+
+    저장되는 매장 객체(id·메모·상태·등록일 등)는 서버(/api/stores-add-ecount)가 만든다.
+    """
     biz = pick(c, 'BUSINESS_NO', 'BIZ_NO', 'TAX_NO')
-    code = pick(c, 'CUST_CD', 'CUST', 'CUST_CODE') or biz or f'EC-AUTO-{idx}'
+    biz_digits = ''.join(ch for ch in biz if ch.isdigit())
+    code = pick(c, 'CUST_CD', 'CUST', 'CUST_CODE') or (biz_digits if len(biz_digits) == 10 else '')
+    if not code:
+        return None
     return {
-        'id': f'EC-{code}',
         'code': code,
-        'name': pick(c, 'CUST_DES', 'CUST_NAME', 'CUST_NM', default='-'),
+        'name': pick(c, 'CUST_DES', 'CUST_NAME', 'CUST_NM'),
         'ceo':  pick(c, 'BOSS_NAME', 'CEO_NAME', 'PRES_NAME'),
         'tel':  pick(c, 'TEL', 'PHONE', 'TEL_NUM'),
         'biz':  biz,
         'addr': pick(c, 'ADDR', 'ADDRESS', 'ADDR1'),
-        'van':  '',
-        'tid':  '',
-        'pos':  '0',
-        'memo': '이카운트 자동 동기화',
-        'status': '거래중',
-        'createdAt': int(time.time() * 1000),
     }
 
 
-# ── Cloudflare Worker 푸시 ─────────────────────────────
+def existing_codes(stores: list[dict]) -> set[str]:
+    out = set()
+    for s in stores or []:
+        c = s.get('code')
+        if c is not None and str(c).strip():
+            out.add(str(c).strip())
+    return out
 
-def push_to_worker(stores: list[dict], sync_url: str, sync_secret: str, source: str) -> dict:
-    log(f'Worker 푸시 중 ({len(stores)}건) → {sync_url}')
-    res = requests.post(
-        sync_url,
-        headers={
-            'authorization': f'Bearer {sync_secret}',
-            'content-type': 'application/json',
-        },
-        json={'stores': stores, 'source': source},
+
+def prefilter_new(candidates: list[dict], codes: set[str]) -> list[dict]:
+    """work 에 같은 거래처코드가 이미 있는 거래처는 빼고, 요청 안 중복 코드도 한 번만."""
+    seen = set()
+    out = []
+    for c in candidates:
+        code = c['code']
+        if code in codes or code in seen:
+            continue
+        seen.add(code)
+        out.append(c)
+    return out
+
+
+# ── work 사이트 ───────────────────────────────────────
+
+def base_url() -> str:
+    b = env('WORK_BASE_URL', required=False)
+    if not b:
+        legacy = env('SYNC_URL', required=False)
+        if legacy and '/api/' in legacy:
+            b = legacy.split('/api/', 1)[0]
+    return (b or 'https://work.neoretail.net').rstrip('/')
+
+
+def fetch_work_stores(base: str, secret: str) -> list[dict]:
+    log(f'work 매장 목록 조회 → {base}/api/stores')
+    res = requests.get(
+        f'{base}/api/stores',
+        headers={'authorization': f'Bearer {secret}'},
         timeout=60,
     )
     if res.status_code != 200:
-        raise RuntimeError(f'Worker {res.status_code}: {res.text}')
+        raise RuntimeError(f'work /api/stores {res.status_code}: {res.text[:300]}')
+    data = res.json()
+    stores = data.get('stores') if isinstance(data, dict) else data
+    if not isinstance(stores, list) or not stores:
+        # 빈 목록이면 전부 "새 매장"으로 보일 수 있어 중단 (안전장치)
+        raise RuntimeError('work 매장 목록이 비어 있어 중단합니다 (안전장치).')
+    log(f'  -> work 매장 {len(stores)}곳')
+    return stores
+
+
+def add_missing(base: str, secret: str, stores: list[dict], dry_run: bool) -> dict:
+    log(f'{"[미리보기] " if dry_run else ""}새 매장 후보 {len(stores)}건 → {base}/api/stores-add-ecount')
+    res = requests.post(
+        f'{base}/api/stores-add-ecount',
+        headers={
+            'authorization': f'Bearer {secret}',
+            'content-type': 'application/json',
+        },
+        json={'stores': stores, 'dryRun': dry_run, 'source': 'ecount-oapi'},
+        timeout=60,
+    )
+    if res.status_code != 200:
+        raise RuntimeError(f'work /api/stores-add-ecount {res.status_code}: {res.text[:300]}')
     return res.json()
 
 
 # ── 메인 ───────────────────────────────────────────────
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    dry_run = '--dry-run' in argv or env('SYNC_DRY_RUN', required=False) in ('1', 'true', 'yes')
+
     com_code = env('ECOUNT_COM_CODE')
     user_id = env('ECOUNT_USER_ID')
     api_key = env('ECOUNT_API_CERT_KEY')
     zone_override = env('ECOUNT_ZONE', required=False)
-    sync_url = env('SYNC_URL', required=False, default='https://work.neoretail.net/api/sync')
     sync_secret = env('SYNC_SECRET')
+    base = base_url()
 
     log('=' * 50)
-    log('이카운트 동기화 시작')
+    log(f'이카운트 → work 새 매장 추가 시작{" (미리보기, 저장 안 함)" if dry_run else ""}')
 
     zone = zone_override or get_zone(com_code)
     sid = login(zone, com_code, user_id, api_key)
     raw = fetch_customers(zone, sid)
-    stores = [map_to_store(c, i) for i, c in enumerate(raw, 1)]
+
+    mapped = [map_to_store(c) for c in raw]
+    candidates = [m for m in mapped if m]
+    no_key = len(mapped) - len(candidates)
+    if no_key:
+        log(f'  거래처코드·사업자번호 둘 다 없는 거래처 {no_key}건은 건너뜀')
 
     # 빈 결과 보호
-    if not stores:
-        log('[WARN] 거래처 0건 - 푸시 생략 (안전장치).')
+    if not candidates:
+        log('[WARN] 거래처 0건 - 아무것도 하지 않음 (안전장치).')
         return 0
 
-    result = push_to_worker(stores, sync_url, sync_secret, source='ecount-oapi')
-    log(f'[OK] 완료: {result}')
+    work_stores = fetch_work_stores(base, sync_secret)
+    new_ones = prefilter_new(candidates, existing_codes(work_stores))
+    log(f'  이카운트 거래처 {len(candidates)}건 중 work 에 거래처코드가 없는 것 {len(new_ones)}건')
+
+    if not new_ones:
+        log('[OK] 새로 추가할 매장 없음.')
+        return 0
+
+    result = add_missing(base, sync_secret, new_ones, dry_run)
+    names = ', '.join(f"{a.get('name')}({a.get('code')})" for a in result.get('addedList', [])[:50])
+    verb = '추가될' if dry_run else '추가한'
+    log(f'[OK] {verb} 매장 {result.get("added", 0)}곳: {names}')
+    log(f'     건너뜀: {result.get("skipped")}')
+    if result.get('idCollisions'):
+        log(f'     id 가 겹쳐 다른 id 로 추가: {result.get("idCollisions")}')
     return 0
 
 
