@@ -2,7 +2,11 @@
      Claude Sonnet API 연동
   ══════════════════════════════════ */
 
-  const CLAUDE_MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5 폐기(404) → Sonnet 5
+  // 2026-12-17: Sonnet 5 → Sonnet 5.5.
+  //   Sonnet 5 이후 모델은 thinking 이 기본 ON 이라 응답 content[0] 이 'thinking' 블록이 될 수 있음
+  //   → 예전처럼 content[0].text 만 읽으면 undefined 가 되어 캡처 분석이 매번 실패하던 문제.
+  //   이제 응답의 모든 'text' 블록을 모아서 반환한다.
+  const CLAUDE_MODEL = 'claude-sonnet-5-5';
 
   function getApiKey() {
     // 구버전 키('anthropic_api_key')가 있으면 자동 마이그레이션 → 'neo_api_key'
@@ -15,25 +19,43 @@
   }
   function saveApiKey(key) { localStorage.setItem('neo_api_key', String(key||'').trim()); }
 
-  async function callClaude(messages, maxTokens = 1500) {
+  // opts.effort: 'low' | 'medium' | 'high' — 단순 추출(OCR)은 'low' 로 빠르게
+  async function callClaude(messages, maxTokens = 1500, opts = {}) {
     const apiKey = getApiKey();
     if (!apiKey) throw new Error('API_KEY_MISSING');
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-        'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, messages })
-    });
+    const body = { model: CLAUDE_MODEL, max_tokens: maxTokens, messages };
+    if (opts.effort) body.output_config = { effort: opts.effort };
+    let res;
+    try {
+      res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'content-type': 'application/json',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: JSON.stringify(body)
+      });
+    } catch (e) {
+      throw new Error('네트워크 오류 — Claude API 에 연결하지 못했습니다');
+    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error?.message || `API 오류 (${res.status})`);
+      throw new Error(`API 오류 (${res.status}) ${err.error?.message || ''}`.trim());
     }
     const data = await res.json();
-    return data.content[0].text;
+    const text = (Array.isArray(data.content) ? data.content : [])
+      .filter(b => b && b.type === 'text')
+      .map(b => b.text || '')
+      .join('');
+    if (data.stop_reason === 'refusal') throw new Error('Claude 가 이 요청 처리를 거절했습니다');
+    if (!text) {
+      throw new Error(data.stop_reason === 'max_tokens'
+        ? '응답이 길이 제한에 걸려 비어 있습니다'
+        : '응답에 텍스트가 없습니다');
+    }
+    return text;
   }
 
   /* ── 설정 모달 ── */
@@ -57,7 +79,7 @@
     const origKey = getApiKey();
     saveApiKey(key); // 임시 저장
     try {
-      await callClaude([{ role: 'user', content: '안녕? 한 문장으로 응답해.' }], 50);
+      await callClaude([{ role: 'user', content: '안녕? 한 문장으로 응답해.' }], 1000, { effort: 'low' });
       showApiStatus('success', '✅ 연결 성공 — Claude Sonnet 사용 가능');
     } catch (e) {
       saveApiKey(origKey); // 실패 시 복원
@@ -97,29 +119,83 @@
 
   /* ══════════════════════════════════
      스크린샷 → Claude Vision 분석
+     2026-12-17: 오류 시 데모(웰빙마트 고양점) 자동 채우기 제거.
+       - 키 없음  → 안내만, 폼은 비워 둠
+       - API 오류 → 실제 오류 문구 표시, 폼은 비워 둠
+       - 미리보기 → 실제로 붙여넣은/선택한 이미지를 표시
   ══════════════════════════════════ */
 
-  let capturedImageData = null; // base64
+  let capturedImageData = null; // data URL
 
   function simulateCapture() {
-    // API 키 있으면 파일 선택, 없으면 데모 실행
-    if (getApiKey()) {
-      document.getElementById('imageFileInput').click();
-    } else {
-      runDemoCapture();
-    }
+    if (!getApiKey()) { _captureNeedKey(); return; }
+    document.getElementById('imageFileInput').click();
+  }
+
+  function _captureNeedKey() {
+    showToast('⚙️ 관리자 페이지 › AI 연동 설정에서 Claude API 키를 먼저 입력하세요');
   }
 
   function handleImageFile(input) {
     const file = input.files[0];
+    input.value = '';
     if (!file) return;
+    _startCaptureFromBlob(file);
+  }
+
+  function _startCaptureFromBlob(blob) {
+    if (!getApiKey()) { _captureNeedKey(); return; }
     const reader = new FileReader();
     reader.onload = (e) => {
       capturedImageData = e.target.result; // data:image/...;base64,...
       runClaudeCapture(capturedImageData);
     };
-    reader.readAsDataURL(file);
-    input.value = '';
+    reader.readAsDataURL(blob);
+  }
+
+  // 큰 스크린샷은 긴 변 1568px 로 축소 (API 이미지 용량 한도 대비 + 속도). 실패하면 원본 사용.
+  function _shrinkImageDataUrl(dataUrl, maxSide = 1568) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        const scale = Math.min(1, maxSide / Math.max(w, h));
+        if (scale >= 1 && dataUrl.length < 4 * 1024 * 1024) { resolve(dataUrl); return; }
+        try {
+          const c = document.createElement('canvas');
+          c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          let out = c.toDataURL('image/png');
+          if (out.length > 4 * 1024 * 1024) out = c.toDataURL('image/jpeg', 0.9);
+          resolve(out);
+        } catch (e) { resolve(dataUrl); }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function _showCapturePreview(dataUrl, label) {
+    const preview = document.getElementById('previewThumb');
+    const img = document.getElementById('previewImg');
+    if (img) img.src = dataUrl || '';
+    const lbl = document.getElementById('captureSourceLabel');
+    if (lbl) lbl.textContent = label;
+    preview.style.display = '';
+  }
+
+  // ok=true: 결과 배지 / ok=false: 오류 박스
+  function _showCaptureResult(ok, title, badgesHtml, note) {
+    const box = document.getElementById('aiResult');
+    box.style.borderColor = ok ? '#A7F3D0' : '#FCA5A5';
+    box.style.background = ok ? '#fff' : '#FEF2F2';
+    document.getElementById('aiResultIcon').textContent = ok ? '✅' : '❌';
+    const t = document.getElementById('aiResultTitle');
+    t.textContent = title;
+    t.style.color = ok ? '#065F46' : '#991B1B';
+    document.getElementById('aiResultBadges').innerHTML = badgesHtml || '';
+    document.getElementById('aiResultNote').textContent = note || '';
+    box.style.display = '';
   }
 
   async function runClaudeCapture(dataUrl) {
@@ -127,7 +203,9 @@
     const analyzing = document.getElementById('aiAnalyzing');
     const result = document.getElementById('aiResult');
     const preview = document.getElementById('previewThumb');
+    const srcLabel = captureSourceLabels[currentCaptureSource] || '캡처 이미지';
 
+    _clearCaptureFields();
     result.style.display = 'none';
     preview.style.display = 'none';
     dz.style.display = 'none';
@@ -143,9 +221,12 @@
     detailEl.textContent = '이미지 → 텍스트 인식 → 필드 매핑';
 
     try {
-      // base64 데이터 추출
-      const base64 = dataUrl.split(',')[1];
-      const mediaType = dataUrl.match(/data:(image\/[^;]+)/)?.[1] || 'image/png';
+      const sendUrl = await _shrinkImageDataUrl(dataUrl);
+      const base64 = sendUrl.split(',')[1];
+      const mediaType = sendUrl.match(/data:(image\/[^;]+)/)?.[1] || 'image/png';
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(mediaType)) {
+        throw new Error('지원하지 않는 이미지 형식입니다 (' + mediaType + ')');
+      }
 
       const prompt = `이 이미지는 마트/점포 관련 화면 캡처입니다. 이미지에서 점포 정보를 추출해주세요.
 
@@ -160,7 +241,7 @@
   "confidence": "high|medium|low"
 }
 
-찾을 수 없는 필드는 빈 문자열("")로 두세요.`;
+이미지에 실제로 보이는 값만 쓰고, 찾을 수 없는 필드는 빈 문자열("")로 두세요.`;
 
       statusEl.textContent = '텍스트 추출 중...';
       detailEl.textContent = 'OCR → 필드 분류';
@@ -171,36 +252,27 @@
           { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
           { type: 'text', text: prompt }
         ]
-      }], 500);
+      }], 4000, { effort: 'low' });
 
-      statusEl.textContent = '필드 매핑 중...';
-      detailEl.textContent = '점포명·주소·사업자번호 매핑';
-
-      // JSON 파싱
       const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) throw new Error('응답 파싱 실패');
+      if (!jsonMatch) throw new Error('응답에서 JSON 을 찾지 못했습니다');
       const parsed = JSON.parse(jsonMatch[0]);
 
       analyzing.style.display = 'none';
-      document.getElementById('captureSourceLabel').textContent = captureSourceLabels[currentCaptureSource] + ' (Claude Sonnet 분석)';
-      preview.style.display = '';
-      result.style.display = '';
-
+      _showCapturePreview(dataUrl, srcLabel + ' (Claude Sonnet 분석)');
       applyAutoFillFromClaude(parsed);
 
     } catch (e) {
       analyzing.style.display = 'none';
       if (e.message === 'API_KEY_MISSING') {
         dz.style.display = '';
-        showToast('⚙️ 설정에서 API 키를 먼저 입력하세요');
-      } else {
-        // 오류 시 데모 폴백
-        document.getElementById('captureSourceLabel').textContent = captureSourceLabels[currentCaptureSource] + ' (데모 결과)';
-        preview.style.display = '';
-        result.style.display = '';
-        applyAutoFill();
-        showToast('⚠️ API 오류 — 데모 데이터 사용: ' + e.message.slice(0, 60));
+        _captureNeedKey();
+        return;
       }
+      console.warn('[캡처 분석 실패]', e);
+      _showCapturePreview(dataUrl, srcLabel + ' (분석 실패)');
+      _showCaptureResult(false, '자동 입력 실패 — ' + String(e.message || e).slice(0, 160), '',
+        '양식은 비워 두었습니다. ✕ 다시 캡처로 재시도하거나 직접 입력하세요.');
     }
   }
 
@@ -213,104 +285,42 @@
       'f-addr': data.address,
       'f-date': data.contract_date
     };
-    const warnFields = ['f-biz', 'f-tid'];
+    const labels = {'f-name':'점포명','f-ceo':'대표자','f-tel':'연락처','f-biz':'사업자번호','f-addr':'주소','f-date':'개업일'};
+    const warnFields = ['f-biz'];
     const badgeMap = {'f-name':'badge-name','f-ceo':'badge-ceo','f-tel':'badge-tel','f-biz':'badge-biz','f-addr':'badge-addr','f-date':'badge-date'};
     let filled = 0;
+    const chips = [];
 
     Object.entries(fieldMap).forEach(([id, val]) => {
       const el = document.getElementById(id);
-      if (el && val) {
-        el.value = val; filled++;
-        el.classList.add(warnFields.includes(id) ? 'field-warn' : 'field-auto');
+      const v = (val == null) ? '' : String(val).trim();
+      if (el && v) {
+        el.value = v; filled++;
+        const warn = warnFields.includes(id);
+        el.classList.add(warn ? 'field-warn' : 'field-auto');
+        chips.push(warn
+          ? `<span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:6px;font-weight:600">⚠ ${labels[id]} 확인필요</span>`
+          : `<span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:6px;font-weight:600">✓ ${labels[id]}</span>`);
+      } else {
+        chips.push(`<span style="background:#F3F4F6;color:#6B7280;padding:2px 8px;border-radius:6px;font-weight:600">− ${labels[id]} 없음</span>`);
       }
     });
     Object.entries(badgeMap).forEach(([fid, bid]) => {
       const badge = document.getElementById(bid);
-      if (badge) badge.style.display = fieldMap[fid] ? 'inline' : 'none';
+      const v = fieldMap[fid];
+      if (badge) badge.style.display = (v != null && String(v).trim()) ? 'inline' : 'none';
     });
 
-    // 결과 텍스트 업데이트
-    const resultEl = document.getElementById('aiResult');
-    resultEl.querySelector('span[style*="font-weight:700"]').textContent =
-      `${filled}개 항목 자동 입력 완료 — Claude Sonnet 분석`;
+    if (filled === 0) {
+      _showCaptureResult(false, '이미지에서 점포 정보를 찾지 못했습니다', chips.join(''),
+        '거래처 상세 화면이 잘 보이게 다시 캡처하거나 직접 입력하세요.');
+    } else {
+      _showCaptureResult(true, `${filled}개 항목 자동 입력 완료 — Claude Sonnet 분석`, chips.join(''),
+        '⚠ 자동 입력 값은 캡처 화면과 비교해 확인 후 저장하세요');
+    }
   }
 
-  /* ── 데모 캡처 (API 키 없을 때) ── */
-  function runDemoCapture() {
-    const dz = document.getElementById('dropZone');
-    const analyzing = document.getElementById('aiAnalyzing');
-    const result = document.getElementById('aiResult');
-    const preview = document.getElementById('previewThumb');
-
-    result.style.display = 'none';
-    preview.style.display = 'none';
-    dz.style.display = 'none';
-    analyzing.style.display = '';
-
-    const steps = [
-      ['화면 이미지 인식 중...', '텍스트 영역 탐지'],
-      ['텍스트 추출 중...', 'OCR → 필드 분류'],
-      ['필드 매핑 중...', '점포명·주소·사업자번호 매핑'],
-      ['주소 정규화 중...', '행정 구역 표준화'],
-      ['완료 ✅', '결과 적용 중...']
-    ];
-    let stepIdx = 0;
-    const statusEl = document.getElementById('analyzeStatus');
-    const detailEl = document.getElementById('analyzeDetail');
-    const pf = document.getElementById('progressFill');
-    pf.style.animation = 'none'; void pf.offsetWidth;
-    pf.style.animation = 'progress-bar 2.2s ease forwards';
-
-    const stepTimer = setInterval(() => {
-      if (stepIdx < steps.length) {
-        statusEl.textContent = steps[stepIdx][0];
-        detailEl.textContent = steps[stepIdx][1];
-        stepIdx++;
-      }
-    }, 450);
-
-    setTimeout(() => {
-      clearInterval(stepTimer);
-      analyzing.style.display = 'none';
-      document.getElementById('captureSourceLabel').textContent = captureSourceLabels[currentCaptureSource] + ' (데모)';
-      preview.style.display = '';
-      result.style.display = '';
-      applyAutoFill();
-    }, 2400);
-  }
-
-  function applyAutoFill() {
-    const autoData = {
-      'f-name': '웰빙마트 고양점',
-      'f-ceo': '이정민',
-      'f-tel': '031-900-0000',
-      'f-biz': '123-45-67890',
-      'f-addr': '경기도 고양시 일산동구 장항동 856',
-      'f-date': '2024-02-01'
-    };
-    const warnFields = ['f-biz', 'f-tid'];
-    const badgeMap = {'f-name':'badge-name','f-ceo':'badge-ceo','f-tel':'badge-tel','f-biz':'badge-biz','f-addr':'badge-addr','f-date':'badge-date','f-tid':'badge-tid'};
-
-    Object.entries(autoData).forEach(([id, val]) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.value = val;
-        el.classList.add(warnFields.includes(id) ? 'field-warn' : 'field-auto');
-      }
-    });
-    Object.entries(badgeMap).forEach(([fid, bid]) => {
-      const badge = document.getElementById(bid);
-      if (badge) badge.style.display = autoData[fid] !== undefined ? 'inline' : 'none';
-    });
-    document.getElementById('badge-tid').style.display = 'inline';
-  }
-
-  function resetCapture() {
-    document.getElementById('dropZone').style.display = '';
-    document.getElementById('aiAnalyzing').style.display = 'none';
-    document.getElementById('aiResult').style.display = 'none';
-    document.getElementById('previewThumb').style.display = 'none';
-    // 폼 초기화
+  function _clearCaptureFields() {
     ['f-name','f-ceo','f-tel','f-biz','f-addr','f-date'].forEach(id => {
       const el = document.getElementById(id);
       if (el) { el.value = ''; el.classList.remove('field-auto','field-warn'); }
@@ -319,6 +329,17 @@
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
+  }
+
+  function resetCapture() {
+    document.getElementById('dropZone').style.display = '';
+    document.getElementById('aiAnalyzing').style.display = 'none';
+    document.getElementById('aiResult').style.display = 'none';
+    document.getElementById('previewThumb').style.display = 'none';
+    const img = document.getElementById('previewImg');
+    if (img) img.removeAttribute('src');
+    capturedImageData = null;
+    _clearCaptureFields();
   }
 
   /* ── 당구공 선택기 ── */
@@ -1772,16 +1793,8 @@
       if (items[i].type.indexOf('image') !== -1) {
         const blob = items[i].getAsFile();
         if (!blob) { simulateCapture(); break; }
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          capturedImageData = ev.target.result;
-          if (getApiKey()) {
-            runClaudeCapture(capturedImageData);
-          } else {
-            runDemoCapture();
-          }
-        };
-        reader.readAsDataURL(blob);
+        e.preventDefault();
+        _startCaptureFromBlob(blob);
         break;
       }
     }
