@@ -1,4 +1,4 @@
-# 매일 KST 07:00 이카운트 동기화 자동 실행 (Windows 작업 스케줄러)
+# 매일 KST 07:00 이카운트 새 거래처 → work 매장 추가 자동 실행 (Windows 작업 스케줄러)
 # 관리자 권한 PowerShell에서: .\install_task.ps1
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -10,7 +10,7 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnB
 
 Register-ScheduledTask `
   -TaskName 'EcountDailySync' `
-  -Description '매일 07:00 이카운트 거래처 동기화' `
+  -Description '매일 07:00 이카운트 새 거래처를 work 매장으로 추가 (기존 매장은 안 바꿈)' `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings `

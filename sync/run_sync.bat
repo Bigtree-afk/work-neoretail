@@ -10,7 +10,7 @@ if not exist .venv\Scripts\python.exe (
   .venv\Scripts\python.exe -m pip install --quiet --upgrade pip
   .venv\Scripts\python.exe -m pip install --quiet -r requirements.txt
 )
-.venv\Scripts\python.exe sync_ecount.py >> sync.log 2>&1
+.venv\Scripts\python.exe sync_ecount.py %* >> sync.log 2>&1
 echo === sync.log 마지막 60줄 ===
 powershell -NoProfile -Command "Get-Content sync.log -Tail 60"
 endlocal
