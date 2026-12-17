@@ -8,18 +8,15 @@
  * 저장 위치: STORES_KV 의 키 "jobs"
  *   { jobs: [...], updatedAt: ISO8601 }
  */
-// ⚡ CPU 절감 (무료 플랜 요청당 10ms) — 같은 isolate 안에서 KV 원문 5개가 직전과 같으면
-//   직전에 만든 응답 본문·ETag 를 재사용 (jobs 수백 KB~MB 의 parse/stringify/해시 생략).
-//   하나라도 다르면 예전과 똑같이 다시 만든다 → 응답·ETag 는 이전과 동일.
-let _getMemo = null; // { raws:[...], bodyStr, etag }
+// ⚡ CPU 절감 (무료 플랜 요청당 10ms) — KV 원문 바이트 지문으로 ETag 를 만들어 변경 없으면 가공 없이 304.
+//   본문이 필요할 때만 예전과 똑같이 만든다 (응답 JSON 내용 동일). 자세한 설명: _shared/kv-bundle.js
+import { kvBundleGet } from '../_shared/kv-bundle.js';
 const _GET_KEYS = ['jobs', 'deleted_jobs', 'deleted_threads', 'deleted_thread_children', 'resync_token'];
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(context) {
+  const { env } = context;
   if (!env.STORES_KV) return json({ jobs: [], error: 'KV not bound' }, 200);
-  const raws = await Promise.all(_GET_KEYS.map((k) => env.STORES_KV.get(k)));
-  let memo = _getMemo;
-  if (!memo || memo.raws.some((r, i) => r !== raws[i])) {
-    const [jobsRaw, delRaw, delThRaw, delChRaw, tokRaw] = raws;
+  return kvBundleGet(context, 'jobs', _GET_KEYS, ([jobsRaw, delRaw, delThRaw, delChRaw, tokRaw]) => {
     // 🛡 손상된 JSON (예: BOM 포함) 은 throw 하지 않고 BOM 제거 후 재시도 → 실패 시 fallback
     //   (PowerShell WriteAllText 로 wrangler kv put 한 값에 BOM 이 붙는 경우)
     const data = _safeParse('jobs', jobsRaw, { jobs: [] });
@@ -36,18 +33,8 @@ export async function onRequestGet({ request, env }) {
     const out = (data && typeof data === 'object' && !Array.isArray(data))
       ? { ...data, deleted, deletedThreads, deletedThreadChildren, resyncToken }
       : { jobs: Array.isArray(data) ? data : [], deleted, deletedThreads, deletedThreadChildren, resyncToken };
-    // ⚡ ETag/304 — 변경 없으면 본문(jobs 등 수백 KB) 재전송 회피 (If-None-Match)
-    const bodyStr = JSON.stringify(out);
-    memo = _getMemo = { raws, bodyStr, etag: '"' + _etagHash(bodyStr) + '"' };
-  }
-  if (request && request.headers.get('If-None-Match') === memo.etag) {
-    return new Response(null, { status: 304, headers: {
-      'cache-control': 'no-store', 'access-control-allow-origin': '*',
-      'access-control-expose-headers': 'ETag', 'etag': memo.etag } });
-  }
-  return new Response(memo.bodyStr, { status: 200, headers: {
-    'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
-    'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag', 'etag': memo.etag } });
+    return JSON.stringify(out);
+  });
 }
 
 // 예전 safeGetJson 과 같은 규칙: 없거나 null 이면 fallback, 깨진 JSON 은 BOM 제거 후 재시도
@@ -67,12 +54,6 @@ function _safeParse(key, raw, fallback) {
   }
 }
 
-// djb2-xor + 길이 — 변경감지용 ETag(충돌 무해)
-function _etagHash(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
-  return h.toString(36) + s.length.toString(36);
-}
 
 export async function onRequestPost({ request, env }) {
   try {

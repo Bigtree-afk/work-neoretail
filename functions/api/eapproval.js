@@ -24,9 +24,11 @@ const CFG_KEY = 'eapproval_config';
 const DEL_KEY = 'eapproval_deleted';
 const FUND_KEY = 'eapproval_fund';
 const ATT_PREFIX = 'eap_att_';                    // 첨부 개별 저장 (문서 blob 비대화 방지)
+import { kvBundleGet } from '../_shared/kv-bundle.js';
 const attKey = (id) => ATT_PREFIX + String(id).replace(/[^a-zA-Z0-9_-]/g, '');
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(context) {
+  const { request, env } = context;
   if (!env.STORES_KV) return json({ docs: [], config: {}, error: 'KV not bound' }, 200);
   // 첨부 개별 조회: GET /api/eapproval?att=<id> → { attachment:{dataUrl,name,type,size} }
   try {
@@ -36,13 +38,9 @@ export async function onRequestGet({ request, env }) {
       return new Response(JSON.stringify({ attachment: a }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
     }
   } catch (_) {}
-  // ⚡ CPU 절감 (무료 플랜 요청당 10ms) — 15초 폴링 대부분은 데이터가 그대로다.
-  //   같은 isolate 안에서 KV 원문 5개가 직전과 같으면 직전 응답 본문·ETag 를 재사용
-  //   (parse/stringify/해시 생략). 하나라도 다르면 예전과 똑같이 다시 만든다.
-  const raws = await Promise.all(_GET_KEYS.map((k) => env.STORES_KV.get(k)));
-  let memo = _getMemo;
-  if (!memo || memo.raws.some((r, i) => r !== raws[i])) {
-    const [docsTxt, cfgTxt, fundTxt, delTxt, tokTxt] = raws;
+  // ⚡ CPU 절감 (무료 플랜 요청당 10ms) — KV 원문 바이트 지문으로 ETag 를 만들어 변경 없으면 가공 없이 304.
+  //   본문이 필요할 때만 예전과 똑같이 만든다 (응답 JSON 내용 동일). 자세한 설명: _shared/kv-bundle.js
+  return kvBundleGet(context, 'eapproval', _GET_KEYS, ([docsTxt, cfgTxt, fundTxt, delTxt, tokTxt]) => {
     const docsRaw = safeParseJson(docsTxt, { docs: [] });
     const docs = Array.isArray(docsRaw) ? docsRaw : (Array.isArray(docsRaw?.docs) ? docsRaw.docs : []);
     const config = (safeParseJson(cfgTxt, {})) || {};
@@ -51,23 +49,10 @@ export async function onRequestGet({ request, env }) {
     const delReg = safeParseJson(delTxt, []);
     const deleted = Array.isArray(delReg) ? delReg.map(e => (e && e.id) ? String(e.id) : '').filter(Boolean) : [];
     const resyncToken = tokTxt || '';
-
-    const out = { docs, config, fund, deleted, resyncToken };
-    const bodyStr = JSON.stringify(out);
-    memo = _getMemo = { raws, bodyStr, etag: '"' + etagHash(bodyStr) + '"' };
-  }
-  const etag = memo.etag;
-  if (request && request.headers.get('If-None-Match') === etag) {
-    return new Response(null, { status: 304, headers: {
-      'cache-control': 'no-store', 'access-control-allow-origin': '*',
-      'access-control-expose-headers': 'ETag', 'etag': etag } });
-  }
-  return new Response(memo.bodyStr, { status: 200, headers: {
-    'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
-    'access-control-allow-origin': '*', 'access-control-expose-headers': 'ETag', 'etag': etag } });
+    return JSON.stringify({ docs, config, fund, deleted, resyncToken });
+  });
 }
 
-let _getMemo = null; // { raws:[...], bodyStr, etag }
 const _GET_KEYS = [DOCS_KEY, CFG_KEY, FUND_KEY, DEL_KEY, 'resync_token'];
 
 export async function onRequestPost({ request, env }) {
@@ -242,11 +227,6 @@ function mtimeMs(d) {
   return Number.isFinite(p) ? p : 0;
 }
 
-function etagHash(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
-  return h.toString(36) + s.length.toString(36);
-}
 
 // 자금 마감/해제 — 날짜별 "최근 액션(at) 우선" 머지 (client eapproval.js 쌍둥이).
 //   신규 {closed,at,...} / 해제 {closed:false,at} / legacy {balances,closedAt}(=마감).
