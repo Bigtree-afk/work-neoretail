@@ -1,29 +1,26 @@
 """
-이카운트 Open API → work.neoretail.net 매장 "없는 매장만 추가".
+이카운트 거래처 → work.neoretail.net 매장 "없는 매장만 추가".
 
 기존 매장은 절대 바꾸지 않는다. work 에 없는 거래처만 새 매장으로 추가한다.
-(예전에는 거래처 전체를 /api/sync 로 보내 기존 매장의 상호·주소·메모·상태까지 덮어썼다.)
+
+⚠ 2026-12-21: 이카운트 공식 Open API 에는 거래처 "조회" API 가 없다 (예전 코드가 부르던 GetBasicCust 는
+  존재하지 않아 한 번도 성공하지 못했다). 그래서 이제 이카운트에서 내려받은 거래처 엑셀을 쓴다.
 
 흐름:
-  1) 이카운트 로그인 → 거래처(GetBasicCust) 조회
-  2) GET /api/stores 로 work 매장의 거래처코드를 받아, 이미 있는 코드는 PC 에서 먼저 제외
-  3) 남은 거래처만 POST /api/stores-add-ecount 로 보냄
-     서버가 거래처코드·사업자번호·상호·삭제 기록으로 한 번 더 확인하고, 정말 없는 매장만 끝에 붙인다.
-  남은 거래처가 0건이면 서버에 쓰지 않는다.
+  1) 이카운트 > 거래처등록 목록 > 엑셀 다운로드 → 이 폴더에 저장
+  2) run_ecount.bat customers 거래처.xlsx   (→ out\\customers.json, 미리 확인용)
+  3) run_sync.bat --customers out\\customers.json --dry-run   추가될 매장 목록만 확인 (저장 안 함)
+  4) run_sync.bat --customers out\\customers.json             실제 추가
+  (엑셀 파일을 바로 줘도 된다: --customers 거래처.xlsx)
 
-매일 KST 07:00 Windows 작업 스케줄러로 실행 (install_task.ps1).
-수기 실행: `python sync_ecount.py` 또는 `run_sync.bat`.
-미리보기:  `python sync_ecount.py --dry-run`  — 추가될 매장 목록만 보여주고 아무것도 저장하지 않음.
+  GET /api/stores 로 work 매장의 거래처코드를 받아 이미 있는 코드는 PC 에서 먼저 빼고,
+  남은 거래처만 POST /api/stores-add-ecount 로 보낸다. 서버가 거래처코드·사업자번호·상호·삭제 기록으로
+  한 번 더 확인하고, 정말 없는 매장만 끝에 붙인다.
 
 환경변수 (.env 또는 OS):
-  ECOUNT_COM_CODE        회사 코드
-  ECOUNT_USER_ID         API 사용자 ID
-  ECOUNT_API_CERT_KEY    테스트/운영 인증키
-  ECOUNT_ZONE            (선택) zone 코드 — 비우면 Zone API로 자동 조회
-  WORK_BASE_URL          (선택) 기본 https://work.neoretail.net
-                         예전 SYNC_URL(…/api/sync)만 있으면 그 앞부분을 씀
-  SYNC_SECRET            work 사이트(Cloudflare)와 공유하는 시크릿
-  SYNC_DRY_RUN           (선택) 1 이면 --dry-run 과 같음
+  WORK_BASE_URL   (선택) 기본 https://work.neoretail.net  (예전 SYNC_URL(…/api/sync)만 있으면 그 앞부분)
+  SYNC_SECRET     work 사이트(Cloudflare)와 공유하는 시크릿
+  SYNC_DRY_RUN    (선택) 1 이면 --dry-run 과 같음
 """
 
 from __future__ import annotations
@@ -94,126 +91,21 @@ def post_json(url: str, *, params=None, body=None, timeout=30) -> dict:
         raise RuntimeError(f'JSON 파싱 실패: {txt[:300]}')
 
 
-# ── 이카운트 API ──────────────────────────────────────
+# ── 거래처 읽기 (이카운트 거래처 엑셀 또는 ecount_pull.py 의 out\\customers.json) ──
 
-# 시도해 볼 Zone API 엔드포인트 (이카운트가 종종 경로를 바꿈)
-ZONE_ENDPOINTS = [
-    'https://oapi.ecounterp.com/OAPI/V2/Zone/ZoneInfo',
-    'https://oapi.ecounterp.com/OAPI/V2/Zone/GetZoneInfo',
-    'https://oapi.ecounterp.com/OAPI/V2/Zone',
-    'https://oapi.ecountapi.com/OAPI/V2/Zone',
-]
-
-
-def get_zone(com_code: str) -> str:
-    """회사 코드로 zone 조회. 여러 후보 엔드포인트 시도."""
-    last_err = None
-    for url in ZONE_ENDPOINTS:
-        try:
-            log(f'zone 조회 시도 -> {url}')
-            data = post_json(url, body={'COM_CODE': com_code})
-            zone = ((data.get('Data') or {}).get('ZONE')
-                    or (data.get('Data') or {}).get('Zone')
-                    or data.get('ZONE') or '')
-            if zone:
-                log(f'  -> zone={zone}')
-                return str(zone)
-            log(f'  zone 응답에 ZONE 키 없음. 데이터: {data}')
-        except Exception as e:
-            last_err = e
-            log(f'  실패: {e}')
-    raise RuntimeError(f'모든 Zone 엔드포인트 실패. last={last_err}')
-
-
-def zone_base_urls(zone: str):
-    """Zone-prefixed 후보 base URL 목록 (404 회피용 자동 fallback)."""
-    z = zone or ''
-    return [
-        f'https://oapi{z}.ecounterp.com',
-        f'https://oapi{z.lower()}.ecounterp.com',
-        f'https://oapi{z}.ecount.com',
-        f'https://oapi{z.lower()}.ecount.com',
-        f'https://sboapi{z}.ecounterp.com',
-        f'https://sboapi{z.lower()}.ecounterp.com',
-        f'https://sboapi{z}.ecount.com',
-        f'https://sboapi{z.lower()}.ecount.com',
-    ]
-
-
-def call_with_fallback(zone: str, path: str, *, params=None, body=None, timeout=30) -> dict:
-    """Zone subdomain 후보를 순차 시도. 200 응답이 나오면 반환."""
-    last = None
-    for base in zone_base_urls(zone):
-        url = base + path
-        log(f'시도 -> {url}')
-        try:
-            res = requests.post(url, params=params, json=body, timeout=timeout)
-        except Exception as e:
-            last = f'connection error: {e}'
-            log(f'  실패: {last}')
-            continue
-        log(f'  HTTP {res.status_code}')
-        if res.status_code == 200:
-            txt = res.text
-            log(f'  resp(앞300): {txt[:300]}')
-            try:
-                return res.json()
-            except Exception as e:
-                last = f'json parse: {e}'
-                continue
-        last = f'HTTP {res.status_code}: {res.text[:200]}'
-    raise RuntimeError(f'모든 zone 호스트 실패. last={last}')
-
-
-def call_paths_with_fallback(zone: str, paths, *, params=None, body=None, timeout=30) -> dict:
-    """여러 경로 후보 × 여러 호스트 후보 조합으로 시도."""
-    last = None
-    for path in paths:
-        try:
-            return call_with_fallback(zone, path, params=params, body=body, timeout=timeout)
-        except RuntimeError as e:
-            last = e
-            log(f'  경로 {path} 전체 실패, 다음 경로로...')
-            continue
-    raise RuntimeError(f'모든 경로 실패. last={last}')
-
-
-def login(zone: str, com_code: str, user_id: str, api_cert_key: str) -> str:
-    log('OAPI 로그인...')
-    body = {
-        'COM_CODE': com_code,
-        'USER_ID': user_id,
-        'API_CERT_KEY': api_cert_key,
-        'LAN_TYPE': 'ko-KR',
-        'ZONE': zone,
-    }
-    data = call_paths_with_fallback(
-        zone,
-        ['/OAPI/V2/OAPILogin', '/OAPI/V2/OAPILogin/Login', '/OAPI/V2/Login'],
-        body=body,
-    )
-    sid = ((data.get('Data') or {}).get('Datas') or {}).get('SESSION_ID') \
-        or (data.get('Data') or {}).get('SESSION_ID') \
-        or data.get('SESSION_ID')
-    if not sid:
-        raise RuntimeError(f'로그인 실패: SESSION_ID 없음. data={data}')
-    log(f'  -> 세션 발급 완료 (sid={str(sid)[:8]}...)')
-    return sid
-
-
-def fetch_customers(zone: str, session_id: str) -> list[dict]:
-    log('거래처(GetBasicCust) 조회...')
-    payload = call_paths_with_fallback(
-        zone,
-        ['/OAPI/V2/AccountBasic/GetBasicCust', '/OAPI/V2/GetBasicCust', '/OAPI/V2/AccountBasic'],
-        params={'SESSION_ID': session_id},
-        body={'SEARCH_FLAG': '1'},
-        timeout=120,
-    )
-    rows = ((payload.get('Data') or {}).get('Result')) or payload.get('Data') or []
-    if isinstance(rows, dict):
-        rows = rows.get('Result') or []
-    log(f'  -> {len(rows)}건 수신')
+def load_customers(path: str) -> list[dict]:
+    p = Path(path)
+    if not p.exists():
+        raise SystemExit(f'[ERR] 파일이 없습니다: {p}')
+    if p.suffix.lower() == '.json':
+        data = json.loads(p.read_text(encoding='utf-8'))
+        rows = data.get('rows') if isinstance(data, dict) else data
+    else:
+        import ecount_model as M
+        rows, info = M.parse_customers(M.read_sheet(p))
+        log(f'  거래처 엑셀 머리글 {info["headerRow"]}번째 줄, 열: {info["columns"]}')
+    rows = [r for r in (rows or []) if isinstance(r, dict)]
+    log(f'  -> 거래처 {len(rows)}건 읽음 ({p.name})')
     return rows
 
 
@@ -232,18 +124,18 @@ def map_to_store(c: dict) -> dict | None:
 
     저장되는 매장 객체(id·메모·상태·등록일 등)는 서버(/api/stores-add-ecount)가 만든다.
     """
-    biz = pick(c, 'BUSINESS_NO', 'BIZ_NO', 'TAX_NO')
+    biz = pick(c, 'biz', 'BUSINESS_NO', 'BIZ_NO', 'TAX_NO')
     biz_digits = ''.join(ch for ch in biz if ch.isdigit())
-    code = pick(c, 'CUST_CD', 'CUST', 'CUST_CODE') or (biz_digits if len(biz_digits) == 10 else '')
+    code = pick(c, 'code', 'CUST_CD', 'CUST', 'CUST_CODE') or (biz_digits if len(biz_digits) == 10 else '')
     if not code:
         return None
     return {
         'code': code,
-        'name': pick(c, 'CUST_DES', 'CUST_NAME', 'CUST_NM'),
-        'ceo':  pick(c, 'BOSS_NAME', 'CEO_NAME', 'PRES_NAME'),
-        'tel':  pick(c, 'TEL', 'PHONE', 'TEL_NUM'),
+        'name': pick(c, 'name', 'CUST_DES', 'CUST_NAME', 'CUST_NM'),
+        'ceo':  pick(c, 'ceo', 'BOSS_NAME', 'CEO_NAME', 'PRES_NAME'),
+        'tel':  pick(c, 'tel', 'mobile', 'TEL', 'PHONE', 'TEL_NUM'),
         'biz':  biz,
-        'addr': pick(c, 'ADDR', 'ADDRESS', 'ADDR1'),
+        'addr': ' '.join(x for x in (pick(c, 'addr', 'ADDR', 'ADDRESS', 'ADDR1'), pick(c, 'addr2')) if x),
     }
 
 
@@ -320,20 +212,20 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     dry_run = '--dry-run' in argv or env('SYNC_DRY_RUN', required=False) in ('1', 'true', 'yes')
 
-    com_code = env('ECOUNT_COM_CODE')
-    user_id = env('ECOUNT_USER_ID')
-    api_key = env('ECOUNT_API_CERT_KEY')
-    zone_override = env('ECOUNT_ZONE', required=False)
+    src = ''
+    if '--customers' in argv:
+        i = argv.index('--customers')
+        src = argv[i + 1] if i + 1 < len(argv) else ''
+    if not src:
+        raise SystemExit('[ERR] 이카운트 API 로는 거래처를 조회할 수 없습니다. 거래처 엑셀을 지정하세요:\n'
+                         '      run_sync.bat --customers out\\customers.json --dry-run   (README 참고)')
     sync_secret = env('SYNC_SECRET')
     base = base_url()
 
     log('=' * 50)
-    log(f'이카운트 → work 새 매장 추가 시작{" (미리보기, 저장 안 함)" if dry_run else ""}')
+    log(f'이카운트 거래처 → work 새 매장 추가 시작{" (미리보기, 저장 안 함)" if dry_run else ""}')
 
-    zone = zone_override or get_zone(com_code)
-    sid = login(zone, com_code, user_id, api_key)
-    raw = fetch_customers(zone, sid)
-
+    raw = load_customers(src)
     mapped = [map_to_store(c) for c in raw]
     candidates = [m for m in mapped if m]
     no_key = len(mapped) - len(candidates)

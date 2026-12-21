@@ -2,7 +2,7 @@
 setlocal
 set PYTHONIOENCODING=utf-8
 set PYTHONUTF8=1
-chcp 65001 > /dev/null
+chcp 65001 > nul
 cd /d "%~dp0"
 if not exist .venv\Scripts\python.exe (
   echo [setup] Python venv 생성 중...
