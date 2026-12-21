@@ -77,10 +77,59 @@ def classify_condition(*texts: str) -> str:
     return '미확인'
 
 
+# ── 창고 구분 ─────────────────────────────────────────
+# 창고는 "어디에 있는 재고인가"(유형)와 "신품/중고"(상태)를 따로 본다.
+# 이름만으로 신품/중고를 알 수 없으면 '미확인' — 신품으로 짐작하지 않는다.
+# 창고별로 정확히 정하려면 sync/warehouses.json (git 에 안 올라감) 에 적는다:
+#   { "00003": { "type": "기사 보유", "cond": "미확인" }, "00010": { "type": "중고·회수", "cond": "중고" } }
+WAREHOUSE_TYPE_RULES: list[tuple[str, list[str]]] = [
+    ('중고·회수', ['중고', '회수', '반품', '리퍼', '철수', '재사용']),
+    ('A/S·수리', ['a/s', 'as창고', '수리', '불량', '고장', '폐기']),
+    ('VAN 장비', ['밴', 'van']),
+    ('매장(설치)', ['가맹점', '매장', '현장', '설치']),
+    ('본사·물류', ['본사', '물류', '사무실', '본점', '센터']),
+]
+_PLACE_WORDS = ['창고', '매장', '장비', '본사', '센터', '물류', '사무실', '지점', '점', '팀', '실', '부', 'a/s', 'van']
+
+
+def _load_wh_overrides() -> dict:
+    p = Path(__file__).resolve().parent / 'warehouses.json'
+    if not p.exists():
+        return {}
+    try:
+        import json
+        d = json.loads(p.read_text(encoding='utf-8'))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+WH_OVERRIDES = _load_wh_overrides()
+
+
+def warehouse_type(wh_name: str) -> str:
+    t = _norm(wh_name)
+    if not t:
+        return '기타'
+    for typ, words in WAREHOUSE_TYPE_RULES:
+        if any(_norm(w) in t for w in words):
+            return typ
+    # 2~4글자 한글 이름만 있는 창고 = 설치기사 개인 보유 재고로 본다 (예: 김용연)
+    if re.fullmatch(r'[가-힣]{2,4}', t) and not any(_norm(w) in t for w in _PLACE_WORDS):
+        return '기사 보유'
+    return '기타 창고'
+
+
 def warehouse_condition(wh_name: str) -> str:
-    """창고 단위 신품/중고. 중고·불량 단어가 없으면 '신품(추정)'."""
-    c = classify_condition(wh_name)
-    return '신품(추정)' if c == '미확인' else c
+    """창고 이름에 신품/중고/불량 단어가 있을 때만 정하고, 아니면 '미확인'."""
+    return classify_condition(wh_name)
+
+
+def warehouse_info(wh_cd: str, wh_name: str) -> tuple[str, str]:
+    o = WH_OVERRIDES.get(str(wh_cd or '').strip()) or {}
+    typ = str(o.get('type') or '') or warehouse_type(wh_name)
+    cond = str(o.get('cond') or '') or warehouse_condition(wh_name)
+    return typ, cond
 
 
 def num(v) -> float:
@@ -134,6 +183,7 @@ def map_stock(r: dict, items_by_code: dict | None = None) -> dict:
     wh = str(r.get('WH_DES') or '').strip()
     item = (items_by_code or {}).get(code) or {}
     nm = name or item.get('name', '')
+    wh_type, wh_cond = warehouse_info(r.get('WH_CD'), wh)
     return {
         'whCd': str(r.get('WH_CD') or '').strip(),
         'wh': wh,
@@ -142,7 +192,8 @@ def map_stock(r: dict, items_by_code: dict | None = None) -> dict:
         'nameSpec': str(r.get('PROD_SIZE_DES') or '').strip(),
         'qty': clean_num(r.get('BAL_QTY')),
         'cat': item.get('cat') or classify_category(nm, item.get('spec', '')),
-        'whCond': warehouse_condition(wh),
+        'whType': wh_type,
+        'whCond': wh_cond,
         'itemCond': classify_condition(nm, item.get('spec', '')),
     }
 

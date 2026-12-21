@@ -23,3 +23,5 @@ sync/.ecount_session.json
 sync/*.xlsx
 sync/*.xls
 sync/*.csv
+
+sync/warehouses.json
