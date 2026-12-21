@@ -1151,10 +1151,28 @@
     return merged;
   }
 
+  // ⚡ 작업 델타 push 기준표 (2026-12-17, PC app-03.js 와 동일) — "서버가 지금 가진 job" 의 지문(id → 길이:해시).
+  //   클라우드에서 받을 때마다 다시 채우고, push 성공 때 보낸 job 으로 갱신. push 는 다른 job 만 보냄.
+  //   메모리 전용 — localStorage 용량 추가 없음. 비어 있으면 첫 수신을 304 없이 받아 채움.
+  function _jobAckKey(j) {
+    const s = JSON.stringify(j);
+    return s.length + ':' + _fastHash(s);
+  }
+  function _seedJobsAck(cloudJobs) {
+    try {
+      const m = new Map();
+      for (const j of (Array.isArray(cloudJobs) ? cloudJobs : [])) {
+        if (j && j.id) m.set(String(j.id), _jobAckKey(j));
+      }
+      global._jobsAck = m;
+    } catch(_) { global._jobsAck = null; }
+  }
+
   async function syncJobsFromCloud() {
     try {
       // ⚡ A-3 ETag/304 — 변경 없으면 본문(수백 KB) 재다운로드 회피
-      const _inm = (function(){ try { return localStorage.getItem('ns_jobs_etag') || ''; } catch { return ''; } })();
+      //   델타 push 기준표가 아직 없으면(새로고침 직후) 304 대신 본문을 받아 기준표를 채운다.
+      const _inm = !(global._jobsAck instanceof Map) ? '' : (function(){ try { return localStorage.getItem('ns_jobs_etag') || ''; } catch { return ''; } })();
       const res = await fetch('/api/jobs', { cache:'no-store', headers: _inm ? { 'If-None-Match': _inm } : undefined });
       if (res.status === 304) return;   // 변경 없음 → 그대로
       if (!res.ok) return;
@@ -1178,6 +1196,7 @@
         for (const e of ftThreads) { if (e && e.threadId) { try { _addTombstone('thread', e.threadId, e.jobId || null); } catch(_){} } }
         for (const e of ftChildren) { if (e && e.threadId) { try { _addTombstone('thread-children', e.threadId, e.jobId || null); } catch(_){} } }
         global._lastJobsPushHash = null;
+        _seedJobsAck(cloudJobsRaw);   // ⚡ 서버가 가진 그대로 = 델타 push 기준
         try { _selfHealJobStatuses(); } catch(_){}
         try { if (_newEtag) localStorage.setItem('ns_jobs_etag', _newEtag); } catch(_){}
         return;
@@ -1232,6 +1251,7 @@
       }
       _bigSet('ns_jobs', JSON.stringify(merged));
       try { if (_newEtag) localStorage.setItem('ns_jobs_etag', _newEtag); } catch(_){}
+      _seedJobsAck(cloud);   // ⚡ 서버가 가진 그대로 = 델타 push 기준 (머지로 달라진 job 만 다음 push 에 실림)
       try { _refreshJobsSnap(); } catch(_){}  // 🕐 snapshot 동기화
       // 🩹 sync 후 status 와 thread 정합성 자동 보정 — 옛 데이터의 drift 자가 치료
       try { _selfHealJobStatuses(); } catch(_){}
@@ -1290,7 +1310,25 @@
         deletedAt: t.ts ? new Date(t.ts).toISOString() : new Date().toISOString(),
         reason: t.reason || 'client-tombstone'
       }));
-    const _payload = { jobs };
+    // ⚡ 델타 push (2026-12-17) — 서버가 이미 가진 job(기준표 global._jobsAck 와 지문이 같은 것)은 빼고 보낸다.
+    //   서버는 안 보낸 job 을 그대로 두므로(omission ≠ 삭제) 결과는 전체 push 와 같고, 서버 CPU·전송량만 준다.
+    //   기준표가 없거나(첫 수신 전) force 면 예전처럼 전체를 보낸다.
+    const _ack = (global._jobsAck instanceof Map) ? global._jobsAck : null;
+    const _fullPush = !_ack || !!(opts && opts.force);
+    let sendJobs = jobs;
+    const _sentKeys = [];
+    if (_ack) {
+      sendJobs = [];
+      for (const j of jobs) {
+        if (!j || !j.id) { if (_fullPush) sendJobs.push(j); continue; }
+        let k = null; try { k = _jobAckKey(j); } catch(_){}
+        if (_fullPush || k == null || _ack.get(String(j.id)) !== k) {
+          sendJobs.push(j);
+          if (k != null) _sentKeys.push([String(j.id), k]);
+        }
+      }
+    }
+    const _payload = { jobs: sendJobs };
     if (threadTombstones.length) _payload.threadTombstones = threadTombstones;
     // jobTombstones 전파 규칙:
     //   ① reconcile 완료(flag) → 전체 전파.
@@ -1306,6 +1344,15 @@
           .filter(t => t && t.type === 'job' && (_now - (t.ts || 0)) < 600000)   // 10분 내 = 사용자 명시 삭제
           .map(t => ({ id: t.id, deletedAt: t.ts ? new Date(t.ts).toISOString() : new Date().toISOString(), reason: t.reason || 'client-tombstone' }));
         if (fresh.length) _payload.jobTombstones = fresh;
+      }
+    }
+    // 보낼 job 이 없고, 실을 삭제표식도 이미 다 보낸 것이면 호출 자체를 생략 (서버 전체 재기록 방지)
+    const _tombKeys = threadTombstones.map(t => 't:' + t.type + ':' + t.threadId)
+      .concat((_payload.jobTombstones || []).map(t => 'j:' + t.id));
+    if (!_fullPush && sendJobs.length === 0) {
+      const _sentT = global._jobTombsSent;
+      if (_tombKeys.length === 0 || (_sentT instanceof Set && _tombKeys.every(k => _sentT.has(k)))) {
+        return { ok:true, skipped:true, count: jobs.length };
       }
     }
     const body = JSON.stringify(_payload);
@@ -1335,6 +1382,14 @@
       }
       const data = await res.json();
       global._lastJobsPushHash = h;
+      // ⚡ 보낸 job 은 이제 서버에 있음 → 기준표 갱신 (서버가 더 최신 것을 지킨 경우엔 다음 수신이 바로잡음)
+      try {
+        const _a = global._jobsAck;
+        if (_a instanceof Map) for (const [id, k] of _sentKeys) _a.set(id, k);
+        const _t = (global._jobTombsSent instanceof Set) ? global._jobTombsSent : new Set();
+        for (const k of _tombKeys) _t.add(k);
+        global._jobTombsSent = _t;
+      } catch(_){}
       global._pushRetryN = 0;   // 성공 → 재시도 카운터 리셋
       if (opts && opts.toast) showToast(`☁ 동기화 완료 (${data.count}건)`);
       return { ok:true, ...data };
