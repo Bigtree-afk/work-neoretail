@@ -154,21 +154,22 @@
   function viewStock(d) {
     var all = d.rows || [];
     var rows = all.filter(function (r) {
-      return hit(r, ['code', 'name', 'wh', 'cat'], q.stock) && (!q.stockWh || r.wh === q.stockWh) &&
-        (!q.stockCond || r.whCond === q.stockCond) && (!q.stockCat || r.cat === q.stockCat);
+      return hit(r, ['code', 'name', 'wh', 'cat', 'whType'], q.stock) && (!q.stockWh || r.wh === q.stockWh) &&
+        (!q.stockType || r.whType === q.stockType) && (!q.stockCond || r.whCond === q.stockCond) && (!q.stockCat || r.cat === q.stockCat);
     });
-    var tot = {}; rows.forEach(function (r) { var k = r.whCond || '-'; tot[k] = (tot[k] || 0) + (Number(r.qty) || 0); });
-    var html = bar(search('품목명·코드') + '<select id="f1">' + opts(uniq(all, 'wh'), q.stockWh, '모든 창고') + '</select>' +
+    var tot = {}; rows.forEach(function (r) { var k = r.whType || '-'; tot[k] = (tot[k] || 0) + (Number(r.qty) || 0); });
+    var html = bar(search('품목명·코드·창고') + '<select id="f4">' + opts(uniq(all, 'whType'), q.stockType, '모든 창고 유형') + '</select>' +
+      '<select id="f1">' + opts(uniq(all, 'wh'), q.stockWh, '모든 창고') + '</select>' +
       '<select id="f2">' + opts(uniq(all, 'whCond'), q.stockCond, '신품/중고 전체') + '</select>' +
       '<select id="f3">' + opts(uniq(all, 'cat'), q.stockCat, '모든 카테고리') + '</select>') +
-      '<div class="sum">' + Object.keys(tot).map(function (k) { return '<div>' + pill(k) + ' 재고 <b>' + fmt(tot[k]) + '</b></div>'; }).join('') + '</div>' +
-      '<div class="note">신품/중고는 <b>창고 이름</b>으로 추정합니다 (이름에 중고·회수·반품·리퍼 → 중고, 불량·수리 → 불량·수리, 그 밖 → 신품(추정)).</div>' +
-      '<table><tr><th>창고</th><th>구분</th><th>카테고리</th><th>품목코드</th><th>품목명</th><th class="n">재고</th></tr>';
+      '<div class="sum">' + Object.keys(tot).map(function (k) { return '<div>' + esc(k) + ' 재고 <b>' + fmt(tot[k]) + '</b></div>'; }).join('') + '</div>' +
+      '<div class="note">창고 유형은 <b>창고 이름</b>으로 추정합니다 (사람 이름 창고 → 기사 보유). 신품/중고는 이름에 중고·회수·불량 같은 단어가 있을 때만 정하고, 없으면 "미확인"입니다.</div>' +
+      '<table><tr><th>창고</th><th>유형</th><th>신품/중고</th><th>카테고리</th><th>품목코드</th><th>품목명</th><th class="n">재고</th></tr>';
     rows.slice(0, LIMIT).forEach(function (r) {
-      html += '<tr><td>' + esc(r.wh) + '</td><td>' + pill(r.whCond) + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.code) +
+      html += '<tr><td>' + esc(r.wh) + '</td><td>' + esc(r.whType) + '</td><td>' + pill(r.whCond) + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.code) +
         '</td><td>' + esc(r.name) + '</td><td class="n">' + fmt(r.qty) + '</td></tr>';
     });
-    return html + moreRow(rows.length, 6) + '</table>';
+    return html + moreRow(rows.length, 7) + '</table>';
   }
 
   // ── 매장별 납품 내역 ──
@@ -234,7 +235,7 @@
 
   var VIEWS = { items: viewItems, stock: viewStock, sales: viewSales, customers: viewCustomers, po: viewPo };
   var FILTERS = {
-    items: { f1: 'itemsCat' }, stock: { f1: 'stockWh', f2: 'stockCond', f3: 'stockCat' },
+    items: { f1: 'itemsCat' }, stock: { f1: 'stockWh', f2: 'stockCond', f3: 'stockCat', f4: 'stockType' },
     sales: { f1: 'salesCat', f2: 'salesCond', d1: 'salesFrom', d2: 'salesTo' }, customers: {}, po: {},
   };
 

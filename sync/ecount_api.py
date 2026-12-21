@@ -53,6 +53,11 @@ class EcountSessionError(EcountError):
     pass
 
 
+class EcountLoginError(EcountError):
+    """로그인 자체가 안 됨 (인증키·서버 설정 문제) → 나머지 조회도 시도하지 않는다."""
+    pass
+
+
 def _noop(msg: str) -> None:
     pass
 
@@ -173,9 +178,15 @@ class EcountClient:
         d = data.get('Data') or {}
         sid = (d.get('Datas') or {}).get('SESSION_ID') or d.get('SESSION_ID')
         if not sid:
-            code = d.get('Code')
-            msg = d.get('Message') or ''
-            raise EcountError(f'로그인 실패 (Code={code}) {msg} — 인증키 종류(테스트/실서버)와 ECOUNT_SERVER 설정을 확인하세요.')
+            code = str(d.get('Code') or '')
+            msg = str(d.get('Message') or '')
+            if '테스트' in msg and self.server == 'live':
+                hint = '테스트용 인증키입니다 → sync\\.env 에 ECOUNT_SERVER=test 를 넣고 다시 실행하세요.'
+            elif self.server == 'test':
+                hint = '테스트 서버로 로그인하지 못했습니다. 실서버 인증키라면 ECOUNT_SERVER=live 로 바꾸세요.'
+            else:
+                hint = '회사코드·ID·인증키와 ECOUNT_SERVER(live/test)를 확인하세요.'
+            raise EcountLoginError(f'로그인 실패 (Code={code}) {msg} — {hint}')
         self.session_id = str(sid)
         self._save_session()
         self.log('  -> 로그인 완료')
@@ -232,10 +243,14 @@ class EcountClient:
         """발주서 (최대 30일, 1페이지 = 최대 100건. 10분 제한 때문에 한 번에 1페이지만)."""
         self.log(f'발주서 조회 {date_from}~{date_to}...')
         d = self._query(PATH_PO, {
-            'BASE_DATE_FROM': date_from,
-            'BASE_DATE_TO': date_to,
-            'PAGE_CURRENT': 1,
-            'PAGE_SIZE': page_size,
+            'PROD_CD': '',
+            'CUST_CD': '',
+            'ListParam': {  # 기간·페이지는 ListParam 안에 넣어야 한다 (밖에 두면 "데이터 입력에 오류")
+                'PAGE_CURRENT': 1,
+                'PAGE_SIZE': page_size,
+                'BASE_DATE_FROM': date_from,
+                'BASE_DATE_TO': date_to,
+            },
         }, what='발주서 조회')
         rows = self._rows(d)
         try:

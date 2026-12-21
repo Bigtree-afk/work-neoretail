@@ -116,9 +116,19 @@ def summarize_by(rows: list[dict], key: str) -> str:
 
 
 def cmd_pull(only: list[str], client=None) -> int:
-    from ecount_api import client_from_env, EcountError
+    from ecount_api import client_from_env, EcountError, EcountLoginError
     c = client or client_from_env(log)
     failed = []
+    try:
+        c.login()  # 로그인이 안 되면 조회를 하나도 시도하지 않는다 (연속 오류 횟수 아끼기)
+    except EcountLoginError as e:
+        log(f'[ERR] {e}')
+        LAST_PULL_OK[:] = []
+        return 1
+    except EcountError as e:
+        log(f'[ERR] {e}')
+        LAST_PULL_OK[:] = []
+        return 1
     items_by_code: dict[str, dict] = {}
     prev = load_out('items')
     if prev:
@@ -150,14 +160,15 @@ def cmd_pull(only: list[str], client=None) -> int:
             rows = [M.map_stock(r, items_by_code) for r in raw]
             rows = [r for r in rows if r.get('code')]
             rows.sort(key=lambda r: (r.get('wh', ''), r.get('cat', ''), r.get('name', '')))
-            whs = sorted({(r.get('whCd', ''), r.get('wh', ''), r.get('whCond', '')) for r in rows})
+            whs = sorted({(r.get('whCd', ''), r.get('wh', ''), r.get('whType', ''), r.get('whCond', '')) for r in rows})
             p = write_json('stock', envelope('stock', rows, 'ecount-oapi', baseDate=base,
-                                             warehouses=[{'code': a, 'name': b, 'cond': c2} for a, b, c2 in whs]))
-            write_csv('재고_창고별.csv', ['창고', '창고 구분(추정)', '카테고리(추정)', '품목코드', '품목명', '재고수량'],
-                      [[r.get('wh'), r.get('whCond'), r.get('cat'), r.get('code'), r.get('name'), r.get('qty')] for r in rows])
+                                             warehouses=[{'code': a, 'name': b, 'type': t, 'cond': c2} for a, b, t, c2 in whs]))
+            write_csv('재고_창고별.csv', ['창고', '창고 유형(추정)', '신품/중고(추정)', '카테고리(추정)', '품목코드', '품목명', '재고수량'],
+                      [[r.get('wh'), r.get('whType'), r.get('whCond'), r.get('cat'), r.get('code'), r.get('name'), r.get('qty')]
+                       for r in rows])
             log(f'[OK] 창고별 재고 {len(rows)}줄, 창고 {len(whs)}곳 → {p.name}')
-            for a, b, c2 in whs:
-                log(f'     창고 {a} {b} → {c2}')
+            for a, b, t, c2 in whs:
+                log(f'     창고 {a} {b} → {t} / {c2}')
         except EcountError as e:
             failed.append('stock')
             log(f'[ERR] {e}')
@@ -165,7 +176,7 @@ def cmd_pull(only: list[str], client=None) -> int:
     if 'po' in only:
         try:
             end = now_kst().date()
-            start = end - timedelta(days=29)
+            start = end - timedelta(days=28)  # 최대 30일 — 여유 있게 29일
             raw, total = c.purchase_orders(start.strftime('%Y%m%d'), end.strftime('%Y%m%d'))
             rows = [M.map_po(r) for r in raw]
             p = write_json('po', envelope('po', rows, 'ecount-oapi', dateFrom=start.isoformat(), dateTo=end.isoformat(),
