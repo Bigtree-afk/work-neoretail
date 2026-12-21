@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이카운트 데이터 — 네오리테일</title>
+<!-- 2026-12-21: 이카운트에서 가져온 품목·창고별 재고·납품 내역·거래처·발주서 조회 (읽기 전용).
+     데이터는 사무실 PC 의 sync/ecount_pull.py 가 /api/ecount-data 로 올린다. 이 화면은 아무것도 저장하지 않는다. -->
+<style>
+  :root { --ink:#1A1614; --bg:#FFF8E7; --g50:#F9FAFB; --g100:#F3F4F6; --g200:#E5E7EB; --g300:#D1D5DB;
+          --g500:#6B7280; --g700:#374151; --pri:#FF2D1F; --ok:#15803D; --warn:#B45309; --bad:#B91C1C; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans-serif;
+         background:var(--bg); color:var(--ink); font-size:13px; }
+  header { background:var(--ink); color:var(--bg); padding:10px 16px; display:flex; gap:12px; align-items:center;
+           position:sticky; top:0; z-index:10; }
+  header b { font-size:15px; } header a { color:var(--bg); opacity:.7; margin-left:auto; text-decoration:none; }
+  main { max-width:1280px; margin:0 auto; padding:12px 16px 40px; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px; }
+  .tabs button { border:1px solid var(--g300); background:#fff; padding:6px 12px; border-radius:6px; cursor:pointer; font-size:13px; }
+  .tabs button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .tabs small { opacity:.6; margin-left:4px; }
+  .bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:6px 0 8px; }
+  .bar input, .bar select { padding:5px 8px; border:1px solid var(--g300); border-radius:5px; font-size:13px; }
+  .bar input[type=search] { min-width:240px; }
+  .meta { color:var(--g500); font-size:12px; margin:2px 0 8px; }
+  .note { background:#fff; border:1px solid var(--g200); border-left:3px solid var(--warn); padding:8px 10px; border-radius:5px; margin:8px 0; color:var(--g700); }
+  table { width:100%; border-collapse:collapse; background:#fff; }
+  th, td { border-bottom:1px solid var(--g200); padding:4px 6px; text-align:left; vertical-align:top; }
+  th { background:var(--g100); position:sticky; top:44px; font-weight:600; white-space:nowrap; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tr.grp td { background:var(--g50); font-weight:600; border-top:2px solid var(--g300); }
+  .pill { display:inline-block; padding:0 6px; border-radius:9px; font-size:11px; border:1px solid var(--g300); white-space:nowrap; }
+  .c-중고 { border-color:var(--warn); color:var(--warn); } .c-신품, .c-신품\(추정\) { border-color:var(--ok); color:var(--ok); }
+  .c-불량·수리 { border-color:var(--bad); color:var(--bad); } .c-미확인 { color:var(--g500); }
+  .sum { display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 10px; }
+  .sum div { background:#fff; border:1px solid var(--g200); border-radius:6px; padding:6px 10px; }
+  .sum b { font-size:15px; }
+  .empty { padding:24px; text-align:center; color:var(--g500); background:#fff; border:1px dashed var(--g300); border-radius:6px; }
+  .more { color:var(--g500); padding:6px; }
+</style>
+</head>
+<body>
+<header><b>이카운트 데이터</b><span style="opacity:.6">읽기 전용 · 이카운트에서 가져온 그대로</span><a href="/">← work 로</a></header>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div class="meta" id="meta"></div>
+  <div id="view"><div class="empty">불러오는 중…</div></div>
+</main>
+<script src="/auth-guard.js?v=2026-12-16-server-auth"></script>
+<script>
+(function () {
+  'use strict';
+  var TABS = [
+    { id: 'items', label: '장비 품목 (카테고리별)' },
+    { id: 'stock', label: '창고별 재고' },
+    { id: 'sales', label: '매장별 납품 내역' },
+    { id: 'customers', label: '거래처' },
+    { id: 'po', label: '발주서' },
+  ];
+  var LIMIT = 800;
+  var meta = { kinds: {} }, cache = {}, cur = 'items', q = {};
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmt(n) { var x = Number(n); return isFinite(x) ? x.toLocaleString('ko-KR') : esc(n); }
+  function pill(c) { return c ? '<span class="pill c-' + esc(c) + '">' + esc(c) + '</span>' : ''; }
+  function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
+  function hit(r, fields, query) {
+    if (!query) return true;
+    var toks = String(query).toLowerCase().split(/[\s,\/]+/).filter(Boolean);
+    var hay = norm(fields.map(function (f) { return r[f]; }).join(' '));
+    return toks.every(function (t) { return hay.indexOf(norm(t)) >= 0; });
+  }
+  function kst(iso) {
+    if (!iso) return '';
+    var d = new Date(iso); if (isNaN(d)) return esc(iso);
+    return new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  }
+
+  async function getJson(url) {
+    var res = await fetch(url, { credentials: 'same-origin' });
+    if (res.status === 401) throw new Error('login');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+  async function load(kind) {
+    if (!cache[kind]) cache[kind] = await getJson('/api/ecount-data?kind=' + kind);
+    return cache[kind];
+  }
+
+  function renderTabs() {
+    document.getElementById('tabs').innerHTML = TABS.map(function (t) {
+      var m = meta.kinds[t.id];
+      return '<button data-t="' + t.id + '" class="' + (t.id === cur ? 'on' : '') + '">' + esc(t.label) +
+        (m ? '<small>' + fmt(m.count) + '</small>' : '<small>없음</small>') + '</button>';
+    }).join('');
+  }
+  function renderMeta(d) {
+    var m = meta.kinds[cur];
+    var el = document.getElementById('meta');
+    if (!m) { el.textContent = ''; return; }
+    var src = m.source === 'ecount-oapi' ? '이카운트 API' : (m.source === 'ecount-excel' ? '이카운트 엑셀' : m.source || '');
+    el.innerHTML = '마지막으로 가져온 때 ' + esc(kst(m.at)) + ' · ' + esc(src) +
+      (d && d.file ? ' · 파일 ' + esc(d.file) : '') +
+      (d && d.dateFrom ? ' · 기간 ' + esc(d.dateFrom) + ' ~ ' + esc(d.dateTo || '') : '') +
+      (d && d.baseDate ? ' · 재고 기준일 ' + esc(d.baseDate) : '');
+  }
+  function emptyMsg(kind) {
+    var how = {
+      items: '사무실 PC 에서 <code>run_ecount.bat pull</code> 후 <code>run_ecount.bat push</code>',
+      stock: '사무실 PC 에서 <code>run_ecount.bat pull</code> 후 <code>run_ecount.bat push</code>',
+      po: '사무실 PC 에서 <code>run_ecount.bat pull</code> 후 <code>run_ecount.bat push</code>',
+      sales: '이카운트 판매현황을 엑셀로 내려받아 <code>run_ecount.bat sales 파일.xlsx</code> 후 <code>run_ecount.bat push</code>',
+      customers: '이카운트 거래처 목록을 엑셀로 내려받아 <code>run_ecount.bat customers 파일.xlsx</code> 후 <code>run_ecount.bat push</code>',
+    }[kind];
+    return '<div class="empty">아직 가져온 데이터가 없습니다.<br>' + how + '</div>';
+  }
+  function bar(html) { return '<div class="bar">' + html + '</div>'; }
+  function search(ph) { return '<input type="search" id="q" placeholder="' + esc(ph) + '" value="' + esc(q[cur] || '') + '">'; }
+  function opts(list, val, all) {
+    return '<option value="">' + esc(all) + '</option>' + list.map(function (x) {
+      return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>';
+    }).join('');
+  }
+  function uniq(rows, f) { var s = {}; rows.forEach(function (r) { if (r[f]) s[r[f]] = 1; }); return Object.keys(s).sort(); }
+  function moreRow(n, cols) { return n > LIMIT ? '<tr><td colspan="' + cols + '" class="more">… ' + fmt(n - LIMIT) + '줄 더 있음 — 검색으로 좁혀 주세요</td></tr>' : ''; }
+
+  // ── 품목 ──
+  function viewItems(d) {
+    var rows = (d.rows || []).filter(function (r) {
+      return hit(r, ['code', 'name', 'spec', 'cat', 'classCd', 'barcode'], q.items) && (!q.itemsCat || r.cat === q.itemsCat);
+    });
+    var by = {}; rows.forEach(function (r) { (by[r.cat || '기타'] = by[r.cat || '기타'] || []).push(r); });
+    var cats = uniq(d.rows || [], 'cat');
+    var html = bar(search('품목명·코드·규격·바코드') + '<select id="f1">' + opts(cats, q.itemsCat, '모든 카테고리') + '</select>') +
+      '<div class="sum">' + Object.keys(by).map(function (c) { return '<div>' + esc(c) + ' <b>' + fmt(by[c].length) + '</b></div>'; }).join('') + '</div>' +
+      '<div class="note">카테고리·신품/중고는 품목명의 단어로 <b>추정</b>한 값입니다. 이카운트 품목그룹 이름은 API 로 받을 수 없어 그룹코드만 보여 줍니다.</div>' +
+      '<table><tr><th>품목코드</th><th>품목명</th><th>규격</th><th>단위</th><th>그룹코드</th><th>시리얼</th><th class="n">입고단가</th><th class="n">출고단가</th><th>신품/중고</th></tr>';
+    var n = 0;
+    Object.keys(by).forEach(function (c) {
+      html += '<tr class="grp"><td colspan="9">' + esc(c) + ' · ' + fmt(by[c].length) + '개</td></tr>';
+      by[c].forEach(function (r) {
+        if (n++ >= LIMIT) return;
+        html += '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.spec) + '</td><td>' + esc(r.unit) +
+          '</td><td>' + esc([r.classCd, r.classCd2, r.classCd3].filter(Boolean).join(' / ')) + '</td><td>' + esc(r.serialType) +
+          '</td><td class="n">' + (r.inPrice ? fmt(r.inPrice) : '') + '</td><td class="n">' + (r.outPrice ? fmt(r.outPrice) : '') +
+          '</td><td>' + pill(r.cond) + '</td></tr>';
+      });
+    });
+    return html + moreRow(rows.length, 9) + '</table>';
+  }
+
+  // ── 창고별 재고 ──
+  function viewStock(d) {
+    var all = d.rows || [];
+    var rows = all.filter(function (r) {
+      return hit(r, ['code', 'name', 'wh', 'cat'], q.stock) && (!q.stockWh || r.wh === q.stockWh) &&
+        (!q.stockCond || r.whCond === q.stockCond) && (!q.stockCat || r.cat === q.stockCat);
+    });
+    var tot = {}; rows.forEach(function (r) { var k = r.whCond || '-'; tot[k] = (tot[k] || 0) + (Number(r.qty) || 0); });
+    var html = bar(search('품목명·코드') + '<select id="f1">' + opts(uniq(all, 'wh'), q.stockWh, '모든 창고') + '</select>' +
+      '<select id="f2">' + opts(uniq(all, 'whCond'), q.stockCond, '신품/중고 전체') + '</select>' +
+      '<select id="f3">' + opts(uniq(all, 'cat'), q.stockCat, '모든 카테고리') + '</select>') +
+      '<div class="sum">' + Object.keys(tot).map(function (k) { return '<div>' + pill(k) + ' 재고 <b>' + fmt(tot[k]) + '</b></div>'; }).join('') + '</div>' +
+      '<div class="note">신품/중고는 <b>창고 이름</b>으로 추정합니다 (이름에 중고·회수·반품·리퍼 → 중고, 불량·수리 → 불량·수리, 그 밖 → 신품(추정)).</div>' +
+      '<table><tr><th>창고</th><th>구분</th><th>카테고리</th><th>품목코드</th><th>품목명</th><th class="n">재고</th></tr>';
+    rows.slice(0, LIMIT).forEach(function (r) {
+      html += '<tr><td>' + esc(r.wh) + '</td><td>' + pill(r.whCond) + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.code) +
+        '</td><td>' + esc(r.name) + '</td><td class="n">' + fmt(r.qty) + '</td></tr>';
+    });
+    return html + moreRow(rows.length, 6) + '</table>';
+  }
+
+  // ── 매장별 납품 내역 ──
+  function viewSales(d) {
+    var all = d.rows || [];
+    var rows = all.filter(function (r) {
+      return hit(r, ['custCode', 'custName', 'prodCode', 'prodName', 'serial', 'remark'], q.sales) &&
+        (!q.salesFrom || r.date >= q.salesFrom) && (!q.salesTo || r.date <= q.salesTo) &&
+        (!q.salesCat || r.cat === q.salesCat) && (!q.salesCond || r.cond === q.salesCond);
+    });
+    var by = {}, order = [];
+    rows.forEach(function (r) {
+      var k = (r.custCode || '') + '|' + (r.custName || '');
+      if (!by[k]) { by[k] = []; order.push(k); }
+      by[k].push(r);
+    });
+    order.sort(function (a, b) { return by[b][by[b].length - 1].date.localeCompare(by[a][by[a].length - 1].date); });
+    var html = bar(search('매장명·거래처코드·품목·시리얼') +
+      '<input type="date" id="d1" value="' + esc(q.salesFrom || '') + '"> ~ <input type="date" id="d2" value="' + esc(q.salesTo || '') + '">' +
+      '<select id="f1">' + opts(uniq(all, 'cat'), q.salesCat, '모든 카테고리') + '</select>' +
+      '<select id="f2">' + opts(uniq(all, 'cond'), q.salesCond, '신품/중고 전체') + '</select>') +
+      '<div class="sum"><div>매장 <b>' + fmt(order.length) + '</b></div><div>납품 줄 <b>' + fmt(rows.length) + '</b></div></div>' +
+      '<div class="note">이카운트 판매현황 엑셀에서 가져온 내역입니다. 신품/중고는 품목명·창고·적요의 단어로 추정하며, 단어가 없으면 "미확인"입니다.</div>' +
+      '<table><tr><th>일자</th><th>품목</th><th>규격</th><th class="n">수량</th><th class="n">합계</th><th>창고</th><th>카테고리</th><th>신품/중고</th><th>시리얼·적요</th></tr>';
+    var n = 0;
+    order.forEach(function (k) {
+      var g = by[k], p = k.split('|');
+      if (n >= LIMIT) return;
+      html += '<tr class="grp"><td colspan="9">' + esc(p[1] || '(거래처명 없음)') + (p[0] ? ' <span style="opacity:.6">' + esc(p[0]) + '</span>' : '') +
+        ' · ' + fmt(g.length) + '줄 · 최근 ' + esc(g[g.length - 1].date) + '</td></tr>';
+      g.slice().reverse().forEach(function (r) {
+        if (n++ >= LIMIT) return;
+        html += '<tr><td>' + esc(r.date) + (r.no ? '-' + esc(r.no) : '') + '</td><td>' + esc(r.prodName || r.prodCode) + '</td><td>' + esc(r.spec) +
+          '</td><td class="n">' + fmt(r.qty) + '</td><td class="n">' + (r.total ? fmt(r.total) : '') + '</td><td>' + esc(r.wh) +
+          '</td><td>' + esc(r.cat) + '</td><td>' + pill(r.cond) + '</td><td>' + esc([r.serial, r.remark].filter(Boolean).join(' · ')) + '</td></tr>';
+      });
+    });
+    return html + moreRow(rows.length, 9) + '</table>';
+  }
+
+  function viewCustomers(d) {
+    var rows = (d.rows || []).filter(function (r) { return hit(r, ['code', 'name', 'ceo', 'biz', 'tel', 'addr', 'group'], q.customers); });
+    var html = bar(search('거래처명·코드·사업자번호·주소')) + '<div class="sum"><div>거래처 <b>' + fmt(rows.length) + '</b></div></div>' +
+      '<table><tr><th>거래처코드</th><th>거래처명</th><th>대표</th><th>사업자번호</th><th>전화</th><th>주소</th><th>그룹</th><th>사용</th></tr>';
+    rows.slice(0, LIMIT).forEach(function (r) {
+      html += '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.ceo) + '</td><td>' + esc(r.biz) + '</td><td>' +
+        esc(r.tel || r.mobile) + '</td><td>' + esc([r.addr, r.addr2].filter(Boolean).join(' ')) + '</td><td>' + esc(r.group) + '</td><td>' + esc(r.useYn) + '</td></tr>';
+    });
+    return html + moreRow(rows.length, 8) + '</table>';
+  }
+
+  function viewPo(d) {
+    var rows = (d.rows || []).filter(function (r) { return hit(r, ['no', 'custName', 'custCode', 'prod', 'wh', 'ref'], q.po); });
+    var html = bar(search('발주번호·거래처·품목')) +
+      (d.totalInEcount > (d.rows || []).length ? '<div class="note">이카운트에는 이 기간 발주서가 ' + fmt(d.totalInEcount) + '건 있고, 최근 ' + fmt((d.rows || []).length) + '건만 가져왔습니다.</div>' : '') +
+      '<table><tr><th>일자</th><th>발주번호</th><th>거래처</th><th>품목</th><th>창고</th><th>상태</th><th>참조</th></tr>';
+    rows.slice(0, LIMIT).forEach(function (r) {
+      html += '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.no) + '</td><td>' + esc(r.custName || r.custCode) + '</td><td>' + esc(r.prod) +
+        '</td><td>' + esc(r.wh) + '</td><td>' + esc(r.state) + '</td><td>' + esc(r.ref) + '</td></tr>';
+    });
+    return html + moreRow(rows.length, 7) + '</table>';
+  }
+
+  var VIEWS = { items: viewItems, stock: viewStock, sales: viewSales, customers: viewCustomers, po: viewPo };
+  var FILTERS = {
+    items: { f1: 'itemsCat' }, stock: { f1: 'stockWh', f2: 'stockCond', f3: 'stockCat' },
+    sales: { f1: 'salesCat', f2: 'salesCond', d1: 'salesFrom', d2: 'salesTo' }, customers: {}, po: {},
+  };
+
+  async function render() {
+    renderTabs();
+    var v = document.getElementById('view');
+    if (!meta.kinds[cur]) { renderMeta(null); v.innerHTML = emptyMsg(cur); return; }
+    v.innerHTML = '<div class="empty">불러오는 중…</div>';
+    try {
+      var d = await load(cur);
+      renderMeta(d);
+      v.innerHTML = (d.rows && d.rows.length) ? VIEWS[cur](d) : emptyMsg(cur);
+      wire();
+    } catch (e) { showErr(e); }
+  }
+  function rerender() {
+    var d = cache[cur]; if (!d) return;
+    var el = document.getElementById('q'), pos = el ? el.selectionStart : null;
+    document.getElementById('view').innerHTML = VIEWS[cur](d);
+    wire();
+    var el2 = document.getElementById('q');
+    if (el2 && pos != null) { el2.focus(); try { el2.setSelectionRange(pos, pos); } catch (_) {} }
+  }
+  var timer = null;
+  function wire() {
+    var s = document.getElementById('q');
+    if (s) s.oninput = function () { q[cur] = s.value; clearTimeout(timer); timer = setTimeout(rerender, 200); };
+    var f = FILTERS[cur];
+    Object.keys(f).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.onchange = function () { q[f[id]] = el.value; rerender(); };
+    });
+  }
+  function showErr(e) {
+    document.getElementById('view').innerHTML = e && e.message === 'login'
+      ? '<div class="empty">로그인이 필요합니다. <a href="/">work 첫 화면</a>에서 로그인한 뒤 이 페이지를 다시 열어 주세요.</div>'
+      : '<div class="empty">불러오지 못했습니다: ' + esc(e && e.message) + '</div>';
+  }
+
+  document.getElementById('tabs').onclick = function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    cur = b.getAttribute('data-t'); render();
+  };
+  var h = (location.hash || '').slice(1);
+  if (VIEWS[h]) cur = h;
+  getJson('/api/ecount-data').then(function (m) { meta = m && m.kinds ? m : { kinds: {} }; render(); }).catch(function (e) { renderTabs(); showErr(e); });
+})();
+</script>
+</body>
+</html>

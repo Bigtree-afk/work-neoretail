@@ -15,3 +15,11 @@ __rename_backup_*.json
 __*.json
 __*.txt
 가맹점목록*.xlsx
+
+# 이카운트 연동 (2026-12-21) — 실데이터·세션·엑셀은 커밋 금지
+sync/out/
+sync/ecount.log
+sync/.ecount_session.json
+sync/*.xlsx
+sync/*.xls
+sync/*.csv

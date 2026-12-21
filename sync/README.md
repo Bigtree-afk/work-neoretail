@@ -1,32 +1,80 @@
-# 이카운트 → work 새 매장 추가
+# 이카운트 → work 연동 (사무실 PC)
 
-이카운트 거래처 중 **work 에 없는 매장만** 새로 추가합니다. 기존 매장(상호·주소·메모·상태·담당자 등)은 바꾸지 않습니다.
+**읽기 전용**입니다. 이카운트에는 아무것도 쓰지 않고, work 의 기존 매장·작업 데이터도 바꾸지 않습니다.
+가져온 데이터는 work 의 별도 저장소에 올라가고 `https://work.neoretail.net/ecount.html` 에서 봅니다.
 
-## 사무실 PC 설정 (처음 한 번)
+## 이카운트 Open API 로 가져올 수 있는 것 (2026-12 확인)
+
+| 데이터 | 방법 |
+|---|---|
+| 품목(장비) 목록 — 품목명·규격·단위·그룹코드·바코드·시리얼관리·단가 | API (`pull`) |
+| 창고별 재고 수량 | API (`pull`) |
+| 발주서 (최근 30일, 최대 100건) | API (`pull`) |
+| 매장별 납품(판매) 내역 | **API 없음** → 이카운트 **판매현황** 엑셀 (`sales`) |
+| 거래처(매장) 목록 | **API 없음** → 이카운트 **거래처** 목록 엑셀 (`customers`) |
+| 출고·시리얼 이력, 품목그룹 이름 | API 없음 |
+
+이카운트 공식 Open API 의 "조회"는 품목·재고현황·창고별 재고현황·발주서 4가지뿐입니다.
+실서버는 같은 조회를 **10분에 1번**만 허용합니다.
+
+## 처음 한 번 설정
 
 1. Python 3.10 이상 설치 (설치 화면에서 "Add python.exe to PATH" 체크).
-2. 이 `sync` 폴더에 `.env` 파일을 만들고 아래를 채웁니다. (`.env` 는 git 에 올리지 않습니다.)
+2. 이 `sync` 폴더에 `.env` 파일을 만들고 메모장으로 아래를 채웁니다. **`.env` 는 git 에 올라가지 않습니다.**
+   인증키는 이 파일에만 넣고, 채팅·메일·코드에는 붙여 넣지 마세요.
 
    ```
    ECOUNT_COM_CODE=회사코드
-   ECOUNT_USER_ID=API사용자ID
-   ECOUNT_API_CERT_KEY=이카운트 Open API 인증키
-   SYNC_SECRET=work 사이트(Cloudflare Pages) 의 SYNC_SECRET 과 같은 값
-   # 선택: ECOUNT_ZONE=존코드 (비우면 자동 조회)
+   ECOUNT_USER_ID=인증키를 발급받은 이카운트 ID
+   ECOUNT_API_CERT_KEY=발급받은 인증키
+   ECOUNT_SERVER=live
+   SYNC_SECRET=work 사이트(Cloudflare Pages)의 SYNC_SECRET 과 같은 값
    ```
 
-3. 미리보기 — 아무것도 저장하지 않고 추가될 매장만 `sync.log` 에 적습니다.
+   - 발급받은 키가 **테스트 인증키**면 `ECOUNT_SERVER=test` 로 둡니다 (테스트 키는 테스트 서버에서만 됩니다).
+     이카운트에서 실서버 인증키를 받은 뒤 `live` 로 바꿉니다.
+   - 처음 실행하면 로그에 `ECOUNT_ZONE=..` 이 나옵니다. 그 줄을 `.env` 에 추가하면 다음부터 Zone 조회를 건너뜁니다.
+   - 이카운트에 접속 IP 제한을 걸어 두었다면 이 PC 의 IP 가 허용되어 있어야 합니다.
 
-   ```
-   run_sync.bat --dry-run
-   ```
+## 쓰는 법
 
-4. 목록이 맞으면 관리자 PowerShell 에서 `.\install_task.ps1` → 매일 07:00 자동 실행.
-   지금 바로 한 번: `Get-ScheduledTask EcountDailySync | Start-ScheduledTask`
+```
+run_ecount.bat pull                  이카운트 API → out 폴더 (work 에는 아직 안 올림)
+run_ecount.bat sales 판매현황.xlsx    판매현황 엑셀 → out 폴더
+run_ecount.bat customers 거래처.xlsx  거래처 엑셀 → out 폴더
+run_ecount.bat push --dry-run        work 에 올려도 되는지만 확인 (저장 안 함)
+run_ecount.bat push                  out 폴더 내용을 work 에 올림
+```
 
-## 판단 기준
+- `pull` 뒤에 `out` 폴더의 `품목_분류미리보기.csv`, `재고_창고별.csv` 를 엑셀로 열어 카테고리·신품/중고 추정이 맞는지 봅니다.
+- 판매현황 엑셀: 이카운트 판매현황 화면에서 기간을 넉넉히(예: 2년) 잡고 **엑셀 다운로드**.
+  일자(일자-No.), 거래처명/거래처코드, 품목명/품목코드, 수량 열이 있어야 합니다. 출하창고·적요·시리얼 열이 있으면 신품/중고 추정에 씁니다.
+- 거래처 엑셀: 이카운트 거래처등록 목록에서 엑셀 다운로드. 거래처명과 거래처코드(또는 사업자번호) 열이 필요합니다.
+- `.xls`(옛 형식)는 엑셀에서 `.xlsx` 로 다시 저장해서 씁니다.
+- 로그는 `ecount.log`. `out` 폴더·엑셀·로그는 git 에 올라가지 않습니다.
 
-이카운트 거래처가 아래 중 하나라도 맞으면 "이미 있음"으로 보고 추가하지 않습니다.
+## 매일 자동 (선택)
+
+관리자 PowerShell 에서 `.\install_task.ps1` → 매일 07:00 `run_ecount.bat daily` (품목·재고·발주서 pull + push).
+예전 `EcountDailySync` 작업이 있으면 지웁니다 (거래처 조회 API 가 없어 동작하지 않던 작업).
+
+## 카테고리·신품/중고 추정
+
+- 카테고리: 품목명·규격의 단어로 정합니다 (`ecount_model.py` 의 `CATEGORY_RULES`, 위에서부터 먼저 맞는 것).
+- 창고별 재고의 신품/중고: **창고 이름**으로 정합니다. 이름에 중고·회수·반품·리퍼 → 중고, 불량·수리·AS → 불량·수리, 그 밖 → 신품(추정).
+  그래서 이카운트에 "중고창고"(또는 회수창고)를 따로 두고 중고 장비를 그 창고로 입고·출고하면 신품/중고가 정확히 나뉩니다.
+- 납품 내역의 신품/중고: 품목명·출하창고·적요의 단어로 추정하고, 단어가 없으면 "미확인"입니다.
+
+## 없는 매장만 work 에 추가 (예전 기능, 엑셀 기반으로 변경)
+
+```
+run_ecount.bat customers 거래처.xlsx
+run_sync.bat --customers out\customers.json --dry-run   추가될 매장만 확인
+run_sync.bat --customers out\customers.json             실제 추가
+```
+
+이카운트 거래처 중 **work 에 없는 매장만** 새로 추가합니다. 기존 매장(상호·주소·메모·상태·담당자 등)은 바꾸지 않습니다.
+아래 중 하나라도 맞으면 "이미 있음"으로 보고 추가하지 않습니다.
 - 같은 거래처코드의 매장이 있음
 - 거래처코드 없이 등록된 매장과 사업자번호가 같음
 - 거래처코드 없이 등록된 매장과 상호가 같음 (공백·대소문자 무시)
