@@ -7,12 +7,15 @@ PUBLIC_R2_BASE = "https://pub-c102a6c282f54e61a6aa74b74e17c235.r2.dev"
 # 작업 저장소 — "kv"(예전 방식) | "d1"(작업 한 건 = 한 줄). "d1" 은 아래 JOBS_DB 바인딩이 있어야 동작.
 #   바꾸는 순서·되돌리는 법: scripts/jobs-d1/README.md
 JOBS_BACKEND = "d1"
+# Qwen 하루 상한(뉴런). 닿으면 AI 기능만 멈추고 오전 9시(KST)에 다시 시작. "0" = AI 끄기
+#   계정 전체 무료분 10,000 을 work 3,000 · van 1,500 · 나머지(r.retic.uk 등) 5,500 으로 나눔
+AI_DAILY_NEURONS = "3000"
 
 [[kv_namespaces]]
 binding = "STORES_KV"
 id = "81fa2de1ce5147429aabd063c2e3dc67"
 
-# Workers AI — ONE 노트 녹음 Whisper 전사(/api/one-transcribe) 용
+# Workers AI — ONE 노트 녹음 Whisper 전사(/api/one-transcribe), Qwen(functions/_shared/qwen.js)
 [ai]
 binding = "AI"
 
