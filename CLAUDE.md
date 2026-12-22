@@ -1019,6 +1019,14 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 
 **관련 mtime 필드**: `updatedAt` (우선), `lastEditedAt`, `createdAt`. 서버 머지는 이 순서로 fallback.
 
+## 📝 업무 등록 창 규칙 (`/reg/`, 2026-12-23)
+
+- 업무 고르기 → 매장 고르기 → 적기로 A/S 와 용지·라벨을 등록하고, 매장을 찾아 기존 업무에 이어 적는 창. 스위치는 `wrangler.toml` 의 `REG_WINDOW`.
+- 규칙(필수 칸, 완료 조건, 단계 이름)은 `reg/reg-core.js` 한 곳에만 둔다. 화면·서버·테스트가 같이 쓴다. 매장 검색 규칙은 `m-core.js`·`app/app-02.js` 와 **세 곳이 같아야** 한다.
+- 이 창은 `ns_jobs`·`ns_stores` 와 그 ETag 를 읽거나 쓰지 않는다. 같은 PC 에 열린 work 탭이 새 업무를 놓치게 된다. 브라우저 저장 이름은 `nsreg` 로 시작한다.
+- 저장은 작업 전체가 아니라 요청 하나(`rid`)만 보낸다. 같은 `rid` 는 한 번만 저장된다.
+- 테스트: `node scripts/reg/test.mjs` (지어낸 이름만 사용)
+
 ## 🗄 작업(jobs) 저장소 — KV / D1 스위치 (2026-12-22)
 
 - `wrangler.toml` 의 `JOBS_BACKEND` 가 `"d1"` 이고 `JOBS_DB` 바인딩이 있으면 작업은 D1(작업 한 건 = 한 줄), 아니면 예전 KV 키 `jobs`.
