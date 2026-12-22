@@ -1018,3 +1018,10 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 **테스트**: PC A 에서 업무 X 완료 → PC B (sync 안 함) 에서 다른 업무 Y 수정 후 자동 push → 서버 응답 `kept: N` (X 가 stale 이라서 keep) 확인. 30초 후 PC B sync → X 완료 상태로 동기화됨.
 
 **관련 mtime 필드**: `updatedAt` (우선), `lastEditedAt`, `createdAt`. 서버 머지는 이 순서로 fallback.
+
+## 🗄 작업(jobs) 저장소 — KV / D1 스위치 (2026-12-22)
+
+- `wrangler.toml` 의 `JOBS_BACKEND` 가 `"d1"` 이고 `JOBS_DB` 바인딩이 있으면 작업은 D1(작업 한 건 = 한 줄), 아니면 예전 KV 키 `jobs`.
+- 서버에서 작업을 읽거나 쓰는 코드는 **반드시** `functions/_shared/jobs-d1.js` 의 `jobsUseD1(env)` 로 분기한다 (`jobs.js`, `admin-delete.js`, `migrate-store-equipment.js` 참고). D1 모드에서 KV `jobs` 를 직접 고치면 화면에 반영되지 않는다.
+- `/api/jobs` 응답 모양은 두 방식이 같다 → 화면 코드는 저장소를 몰라도 된다.
+- 옮기기·되돌리기·테스트: `scripts/jobs-d1/README.md`, `scripts/jobs-d1/test/README.md`

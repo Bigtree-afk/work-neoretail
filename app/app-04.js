@@ -157,9 +157,21 @@
     }
     // 🔁 푸시 실패 시 자동 재시도 — 일시 오류로 작업이 로컬에만 묶이는 것 방지.
     //   KV 한도초과 제외, 최대 4회 백오프(8s,16s,24s,32s). 성공 시 카운터 리셋.
+    // ⚠ 저장 실패 알림 (2026-12-22) — 예전엔 opts.toast 가 없으면 실패해도 화면에 아무 표시가 없어
+    //   직원이 "저장 안 됨"으로 알고 같은 작업을 다시 저장하곤 했다. 실패가 이어지는 동안 한 번만 알리고,
+    //   다시 성공하면 한 번 알린다. (재시도 4번까지 실패하면 다시 저장해 달라고 안내)
+    const _saveFailNotice = () => {
+      if (opts && opts.toast) return;              // 수동 동기화는 아래 기존 토스트가 이미 알림
+      if (window._jobSaveFailShown) return;
+      window._jobSaveFailShown = true;
+      try { if (typeof showToast === 'function') showToast('⚠ 작업이 아직 서버에 저장되지 않았어요 — 자동으로 다시 시도합니다'); } catch(_){}
+    };
     const _retryPush = () => {
       window._pushRetryN = (window._pushRetryN || 0) + 1;
-      if (window._pushRetryN > 4) return;
+      if (window._pushRetryN > 4) {
+        try { if (typeof showToast === 'function') showToast('⚠ 작업 저장 실패 — 인터넷 연결을 확인한 뒤 다시 저장해 주세요'); } catch(_){}
+        return;
+      }
       const delay = Math.min(60000, 8000 * window._pushRetryN);
       setTimeout(() => { try { window.pushJobsToCloud(); } catch(_){} }, delay);
     };
@@ -181,7 +193,7 @@
         } else if (opts && opts.toast && typeof showToast === 'function') {
           showToast(`⚠ 작업 클라우드 푸시 실패 (${res.status}): ${detail.slice(0,80)}`);
         }
-        if (!limitHit) _retryPush();   // 일시 실패 → 자동 재시도
+        if (!limitHit) { _saveFailNotice(); _retryPush(); }   // 일시 실패 → 알림 + 자동 재시도
         return { ok:false, status:res.status, limitHit };
       }
       const data = await res.json();
@@ -195,11 +207,15 @@
         window._jobTombsSent = _t;
       } catch(_){}
       window._pushRetryN = 0;   // 성공 → 재시도 카운터 리셋
+      if (window._jobSaveFailShown) {
+        window._jobSaveFailShown = false;
+        if (!(opts && opts.toast)) { try { if (typeof showToast === 'function') showToast('☁ 작업이 서버에 저장됐어요'); } catch(_){} }
+      }
       if (opts && opts.toast && typeof showToast === 'function') showToast(`☁ 작업 클라우드 동기화 완료 (${data.count}건)`);
       return { ok:true, ...data };
     } catch(e) {
       if (opts && opts.toast && typeof showToast === 'function') showToast('⚠ 작업 클라우드 푸시 실패 (네트워크)');
-      _retryPush();   // 네트워크 오류 → 자동 재시도
+      _saveFailNotice(); _retryPush();   // 네트워크 오류 → 알림 + 자동 재시도
       return { ok:false, error:String(e) };
     }
   }

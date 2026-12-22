@@ -25,3 +25,8 @@ sync/*.xls
 sync/*.csv
 
 sync/warehouses.json
+
+# 작업 D1 옮기기 작업 폴더 (실데이터 — 저장소 바깥에 둘 것, 혹시 안에 만들었을 때 대비)
+_jobs_kv/
+_jobs_d1/
+_jobs_back/

@@ -1279,9 +1279,19 @@
   }
   // 🔁 푸시 실패 시 자동 재시도 — 일시 오류(네트워크/서버)로 작업이 로컬에만 묶이는 것 방지.
   //   KV 한도초과는 제외(익일 해제). 최대 4회 백오프(8s,16s,24s,32s). 성공 시 카운터 리셋.
+  // ⚠ 저장 실패 알림 (2026-12-22) — PC(app-04) 와 같은 규칙: 실패가 이어지는 동안 한 번, 다시 성공하면 한 번
+  function _jobSaveFailNotice(opts) {
+    if (opts && opts.toast) return;
+    if (global._jobSaveFailShown) return;
+    global._jobSaveFailShown = true;
+    try { showToast('⚠ 작업이 아직 서버에 저장되지 않았어요 — 자동으로 다시 시도합니다'); } catch(_){}
+  }
   function _scheduleJobPushRetry() {
     global._pushRetryN = (global._pushRetryN || 0) + 1;
-    if (global._pushRetryN > 4) return;
+    if (global._pushRetryN > 4) {
+      try { showToast('⚠ 작업 저장 실패 — 인터넷 연결을 확인한 뒤 다시 저장해 주세요'); } catch(_){}
+      return;
+    }
     const delay = Math.min(60000, 8000 * global._pushRetryN);
     setTimeout(() => { try { pushJobsToCloud(); } catch(_){} }, delay);
   }
@@ -1377,7 +1387,7 @@
         } else if (opts && opts.toast) {
           showToast(`⚠ 클라우드 푸시 실패 (${res.status})`);
         }
-        if (!limitHit) _scheduleJobPushRetry();   // 일시 실패 → 자동 재시도 (한도초과 제외)
+        if (!limitHit) { _jobSaveFailNotice(opts); _scheduleJobPushRetry(); }   // 일시 실패 → 알림 + 자동 재시도 (한도초과 제외)
         return { ok:false, status:res.status, limitHit };
       }
       const data = await res.json();
@@ -1391,11 +1401,15 @@
         global._jobTombsSent = _t;
       } catch(_){}
       global._pushRetryN = 0;   // 성공 → 재시도 카운터 리셋
+      if (global._jobSaveFailShown) {
+        global._jobSaveFailShown = false;
+        if (!(opts && opts.toast)) { try { showToast('☁ 작업이 서버에 저장됐어요'); } catch(_){} }
+      }
       if (opts && opts.toast) showToast(`☁ 동기화 완료 (${data.count}건)`);
       return { ok:true, ...data };
     } catch(e) {
       if (opts && opts.toast) showToast('⚠ 푸시 실패 (네트워크)');
-      _scheduleJobPushRetry();   // 네트워크 오류 → 자동 재시도
+      _jobSaveFailNotice(opts); _scheduleJobPushRetry();   // 네트워크 오류 → 알림 + 자동 재시도
       return { ok:false, error:String(e) };
     }
   }

@@ -1,3 +1,5 @@
+import { jobsUseD1, d1LoadAllJobs } from '../_shared/jobs-d1.js';
+
 /**
  * 서버사이드 일괄 마이그레이션 — job.equipment[] → store.equipment[]
  *
@@ -117,8 +119,13 @@ async function _run({ request, env }) {
   const includeUncheckedPending = !!body.includeUncheckedPending;
 
   // 데이터 로드
-  const jobsData = (await env.STORES_KV.get('jobs', 'json')) || { jobs: [] };
-  const jobs = Array.isArray(jobsData.jobs) ? jobsData.jobs : (Array.isArray(jobsData) ? jobsData : []);
+  let jobs;
+  if (jobsUseD1(env)) {
+    jobs = await d1LoadAllJobs(env);   // 🗄 D1 (2026-12-22)
+  } else {
+    const jobsData = (await env.STORES_KV.get('jobs', 'json')) || { jobs: [] };
+    jobs = Array.isArray(jobsData.jobs) ? jobsData.jobs : (Array.isArray(jobsData) ? jobsData : []);
+  }
   const storesData = (await env.STORES_KV.get('stores', 'json')) || { stores: [] };
   const stores = Array.isArray(storesData.stores) ? storesData.stores : (Array.isArray(storesData) ? storesData : []);
 
