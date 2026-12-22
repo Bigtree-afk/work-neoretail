@@ -1034,3 +1034,12 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - ONE 노트 녹음 전사(Whisper)는 이 상한에 세지 않지만 같은 계정 무료분을 쓴다.
 - 같은 규칙이 van-neoretail `van-web/functions/_qwen.ts` 에 있다. 한쪽을 고치면 다른 쪽도 고친다.
 - 테스트: `node scripts/qwen/test.mjs`
+
+## 🚚 택배 발송 확인 규칙 (2026-12-22)
+
+- 흐름: 택배방 발송완료 메시지 → 소모품 화면 배너 → 담당 직원이 매장·상품을 **한 번** 확인 → 작업 완료(없으면 완료로 새 등록). LINE 이나 외부로 보내는 것은 없다.
+- 계산은 `app/delivery-match.js`(화면·테스트 공용, 저장 없음), 화면은 `app/delivery-review.js`, 서버는 `functions/api/delivery.js`. 큰 목록 계산을 서버로 옮기지 않는다(요청당 CPU 10ms).
+- 메시지는 `{ id, ts, sender, text, source }` 모양만 맞으면 된다. 다른 메신저를 붙일 때는 `delivery.js` 의 `SOURCES` 에 읽는 함수만 추가한다.
+- 코드가 확신한 줄만 미리 체크한다. AI 가 고른 줄은 직원이 체크해야 완료된다. 이 규칙을 풀지 않는다.
+- D1 `work-jobs` 표: `delivery_rows`(확인한 줄, 두 번 등록 방지) · `delivery_picks`(AI 답) · `store_names`(직원이 확인한 이름 = AI 에게 보여 줄 사례). 작업 표와 무관.
+- 테스트: `node scripts/delivery/test.mjs` (지어낸 매장 이름만 사용. 저장소가 공개라 실제 매장·전화번호를 넣지 않는다)
