@@ -6,7 +6,7 @@ compatibility_date = "2026-04-22"
 PUBLIC_R2_BASE = "https://pub-c102a6c282f54e61a6aa74b74e17c235.r2.dev"
 # 작업 저장소 — "kv"(예전 방식) | "d1"(작업 한 건 = 한 줄). "d1" 은 아래 JOBS_DB 바인딩이 있어야 동작.
 #   바꾸는 순서·되돌리는 법: scripts/jobs-d1/README.md
-JOBS_BACKEND = "d1"
+JOBS_BACKEND = "kv"
 
 [[kv_namespaces]]
 binding = "STORES_KV"
