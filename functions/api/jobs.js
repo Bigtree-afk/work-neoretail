@@ -11,10 +11,13 @@
 // ⚡ CPU 절감 (무료 플랜 요청당 10ms) — KV 원문 바이트 지문으로 ETag 를 만들어 변경 없으면 가공 없이 304.
 //   본문이 필요할 때만 예전과 똑같이 만든다 (응답 JSON 내용 동일). 자세한 설명: _shared/kv-bundle.js
 import { kvBundleGet } from '../_shared/kv-bundle.js';
+// 🗄 D1 저장소 (2026-12-22) — JOBS_BACKEND="d1" + JOBS_DB 바인딩일 때만. 아니면 아래 KV 코드 그대로.
+import { jobsUseD1, d1JobsGet, d1JobsPost } from '../_shared/jobs-d1.js';
 const _GET_KEYS = ['jobs', 'deleted_jobs', 'deleted_threads', 'deleted_thread_children', 'resync_token'];
 
 export async function onRequestGet(context) {
   const { env } = context;
+  if (jobsUseD1(env)) return d1JobsGet(context);
   if (!env.STORES_KV) return json({ jobs: [], error: 'KV not bound' }, 200);
   return kvBundleGet(context, 'jobs', _GET_KEYS, ([jobsRaw, delRaw, delThRaw, delChRaw, tokRaw]) => {
     // 🪦 deleted_jobs 레지스트리 포함 — 클라이언트가 자기 localStorage 정리에 사용
@@ -95,6 +98,8 @@ export async function onRequestPost({ request, env }) {
     let body;
     try { body = await request.json(); }
     catch (e) { return json({ error: 'invalid_json', detail: String(e) }, 400); }
+
+    if (jobsUseD1(env)) return await d1JobsPost(env, body);
 
     const jobs = Array.isArray(body?.jobs) ? body.jobs : [];
     if (jobs.length > 10000) return json({ error: 'too_many', count: jobs.length }, 413);

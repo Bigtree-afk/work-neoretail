@@ -4,6 +4,9 @@ compatibility_date = "2026-04-22"
 
 [vars]
 PUBLIC_R2_BASE = "https://pub-c102a6c282f54e61a6aa74b74e17c235.r2.dev"
+# 작업 저장소 — "kv"(예전 방식) | "d1"(작업 한 건 = 한 줄). "d1" 은 아래 JOBS_DB 바인딩이 있어야 동작.
+#   바꾸는 순서·되돌리는 법: scripts/jobs-d1/README.md
+JOBS_BACKEND = "kv"
 
 [[kv_namespaces]]
 binding = "STORES_KV"
@@ -21,3 +24,10 @@ binding = "AI"
 [[r2_buckets]]
 binding = "ATTACHMENTS"
 bucket_name = "ns-attachments"
+
+# 🗄 작업(jobs) D1 — scripts/jobs-d1/README.md 순서대로 DB 를 만든 뒤 주석을 풀고 database_id 를 채운다.
+#   (바인딩이 없으면 JOBS_BACKEND 와 상관없이 예전 KV 방식 그대로)
+# [[d1_databases]]
+# binding = "JOBS_DB"
+# database_name = "work-jobs"
+# database_id = "<wrangler d1 create work-jobs 가 알려 준 id>"

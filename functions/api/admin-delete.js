@@ -1,3 +1,5 @@
+import { jobsUseD1, d1AdminDeleteJobs } from '../_shared/jobs-d1.js';
+
 /**
  * POST /api/admin-delete
  *   body: { storeIds?: [...], jobIds?: [...] }
@@ -46,7 +48,13 @@ export async function onRequestPost({ request, env }) {
   }
 
   // jobs
-  if (jobIds.length > 0) {
+  const useD1 = jobsUseD1(env);
+  if (jobIds.length > 0 && useD1) {
+    // 🗄 D1 (2026-12-22): 줄 삭제 + deleted_jobs 기록·90일 정리를 한 번에 (아래 appendTombstones 는 건너뜀)
+    const _now = new Date().toISOString();
+    const _cut = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+    jobsRemoved = await d1AdminDeleteJobs(env, jobIds, String(body.reason || 'admin-delete'), _now, _cut);
+  } else if (jobIds.length > 0) {
     const cur = (await env.STORES_KV.get('jobs', 'json')) || [];
     const arr = Array.isArray(cur) ? cur : (Array.isArray(cur?.jobs) ? cur.jobs : []);
     const ids = new Set(jobIds.map(String));
@@ -86,7 +94,7 @@ export async function onRequestPost({ request, env }) {
     await env.STORES_KV.put(kvKey, JSON.stringify(pruned));
   }
   try {
-    await appendTombstones('deleted_jobs', jobIds);
+    if (!useD1) await appendTombstones('deleted_jobs', jobIds);
     await appendTombstones('deleted_stores', storeIds);
   } catch (e) {
     // 레지스트리 쓰기 실패해도 본 삭제는 이미 끝났으므로 ok=true 유지
