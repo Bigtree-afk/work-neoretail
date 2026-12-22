@@ -1025,3 +1025,12 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - 서버에서 작업을 읽거나 쓰는 코드는 **반드시** `functions/_shared/jobs-d1.js` 의 `jobsUseD1(env)` 로 분기한다 (`jobs.js`, `admin-delete.js`, `migrate-store-equipment.js` 참고). D1 모드에서 KV `jobs` 를 직접 고치면 화면에 반영되지 않는다.
 - `/api/jobs` 응답 모양은 두 방식이 같다 → 화면 코드는 저장소를 몰라도 된다.
 - 옮기기·되돌리기·테스트: `scripts/jobs-d1/README.md`, `scripts/jobs-d1/test/README.md`
+
+## 🤖 Qwen(Workers AI) 사용 규칙 (2026-12-22)
+
+- Qwen 은 **반드시** `functions/_shared/qwen.js` 의 `runQwen(env, { feature, messages, maxTokens })` 로 부른다. `env.AI.run()` 직접 호출 금지 — 하루 상한을 건너뛰게 된다.
+- 하루 상한은 `wrangler.toml` 의 `AI_DAILY_NEURONS`(뉴런). 닿으면 `{ ok:false, reason:'site_limit', message }` 가 오고, 화면은 그 `message` 만 보여 주고 나머지 기능은 그대로 둔다. `"0"` 이면 AI 끔.
+- 오늘 사용량: `GET /api/ai-status`. 기록은 D1 `work-jobs` 의 `ai_usage` 표(첫 호출 때 자동 생성, 작업 표와 무관).
+- ONE 노트 녹음 전사(Whisper)는 이 상한에 세지 않지만 같은 계정 무료분을 쓴다.
+- 같은 규칙이 van-neoretail `van-web/functions/_qwen.ts` 에 있다. 한쪽을 고치면 다른 쪽도 고친다.
+- 테스트: `node scripts/qwen/test.mjs`
