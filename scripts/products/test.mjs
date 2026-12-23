@@ -33,8 +33,9 @@ const ROWS = [
 await t('분류: 체크기는 카드단말기, 가격체크기는 따로', () => {
   const want = { '카드체크기 K501': '카드단말기', '체크기': '카드단말기', '가격체크기': '가격조회기·ESL', 'KTC-K400': '카드단말기', 'SC4200': '카드단말기', '무선단말기 C602Q': '무선단말기', '서명패드 K301': '서명패드',
     '멀티패드(303F)': '리더기·멀티패드', '코세스 리더기 SC101': '리더기·멀티패드', '핸디스캐너 UV-6400': '스캐너', '고정스캐너 마젤란8400': '스캐너', '핸디터미널 DT-930': '핸디터미널', '핸디거치대 수직형': '핸디터미널',
-    '라벨프린터 SRP-770II': '프린터', '저울라벨 58x40': '용지·소모품', '단말용지': '용지·소모품', 'TS100 케이블': '부품·네트워크', 'K220D 스탠드': '부품·네트워크', '하나시스 키오스크 K220D': '키오스크', '포스 다이': '가구',
-    'PLU키보드': '금전함·키보드', '사각 금전함': '금전함·키보드', '일체형포스': 'POS', '서버PC': 'PC·모니터', '전자저울 CL-5200': '저울', '설치비': 'S/W·서비스', 'SPC 연고': '기타', '': '기타' };
+    '라벨프린터 SRP-770II': '프린터', '저울라벨 58x40': '용지·소모품', '단말용지': '용지·소모품', 'TS100 케이블': '부품', 'K220D 스탠드': '부품', '하나시스 키오스크 K220D': '키오스크', '포스 다이': '포스다이',
+    'PLU키보드': '키보드', '사각 금전함': '금전함', '수직돈통내피': '금전함', '돈통케이블': '금전함', '포스키보드리더기': '키보드 리더기', '무선 마우스': '마우스', '멀티탭 6구': '멀티탭',
+    '공유기 4포트': '네트워크', '허브(8포트)': '네트워크', '랜케이블 8P': '네트워크', 'USB 허브': '부품', '모니터(24인치)': '모니터', '계산대조립본체': 'POS', '일체형포스': 'POS', '서버PC': 'PC', '전자저울 CL-5200': '전자저울', '설치비': 'S/W·서비스', 'SPC 연고': '기타', '': '기타' };
   for (const [k, v] of Object.entries(want)) assert.equal(P.classify(k), v, k);
 });
 await t('상태는 적혀 있을 때만 정한다', () => { assert.equal(P.condOf('체크기', '중고'), '중고'); assert.equal(P.condOf('체크기 신품'), '신품'); assert.equal(P.condOf('체크기'), ''); });
@@ -105,7 +106,7 @@ await t('웹 사진 받기: 옮겨 간 주소도 다시 확인하고, 사진이 
   assert.equal((await imgGet(env, 'source=ec-A2', STAFF)).status, 403); assert.equal((await imgGet(env, 'source=ec-A1', ADMIN)).status, 404);
 });
 await t('찾기', () => {
-  const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품·네트워크' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
+  const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
   const o = { equipmentOnly: true, categories: P.CATEGORIES }; const f = (q, x) => searchProducts(items, q, { ...o, ...x }).map((i) => i.id);
   assert.deepEqual(f('k-501'), [2, 1]); assert.deepEqual(f('코세스 k501'), [1]); assert.deepEqual(f('용지'), []); assert.deepEqual(f('용지', { category: '용지·소모품' }), [3]); assert.deepEqual(f('숨김', { includeHidden: true }), [4]);
 });
