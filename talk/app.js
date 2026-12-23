@@ -30,6 +30,7 @@ function view(v) {
   if (v === 'find') loadFind();
   if (v === 'set') drawSet();
 }
+let inApp = false;   // 메신저 안에서 옮겨 온 적이 있나 (알림을 눌러 바로 열었을 때 뒤로 가면 앱 밖으로 나가 버린다)
 const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
 hooks.go = go;
 hooks.changed = () => { if (room) drawMsgs(true); };
@@ -220,7 +221,7 @@ $('box').addEventListener('input', () => { D().text = $('box').value; grow(); })
 $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isPhone) { e.preventDefault(); send(); } });
 $('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
 for (const d of ['job', 'viewer']) $(d).addEventListener('click', (e) => { if (e.target === $(d)) $(d).close(); });
-$('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) history.length > 1 && document.body.dataset.view ? history.back() : go(''); });
+$('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
 $('sayPic').innerHTML = photoBtn('say');
 
 // ── 로그인 ─────────────────────────────────────────────────────────────
@@ -264,7 +265,7 @@ async function boot() {
 }
 S.onLogin = showLogin;
 S.onStores = () => document.querySelectorAll('[data-picker]').forEach((h) => h._show && h._show());
-addEventListener('hashchange', () => { if (S.me) route(); });
+addEventListener('hashchange', () => { inApp = true; if (S.me) route(); });
 wide.addEventListener('change', () => { if (S.me) route(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) { touched = Date.now(); sync().catch(() => {}); seen(); recheck(); loop(); } });
 // 아이폰은 자판이 올라와도 화면 높이를 줄이지 않는다 → 보이는 만큼만 쓰게 해서 글 쓰는 칸이 가려지지 않게
