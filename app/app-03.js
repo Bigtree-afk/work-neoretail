@@ -443,6 +443,8 @@
         lineMsgAt: p.lineMsgAt || '',
         lineRoom:  p.lineRoom || '',
         lineRaw:   p.lineRaw || '',         // LINE 원문
+        ...(p.lineMsgId     ? { lineMsgId: p.lineMsgId } : {}),          // LINE 메시지 번호 — '완료' 답장을 이 작업에 이을 열쇠
+        ...(p.lineReplyToId ? { lineReplyToId: p.lineReplyToId } : {}),  // 답장이면 원래 글의 번호
         lineParsed: p.lineParsed || '',     // Claude 요약
         lineRequest: p.lineRequest || '',   // 요청·증상 핵심
         reviewMemo: p.memo || '',

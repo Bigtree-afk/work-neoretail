@@ -14,6 +14,7 @@
  */
 
 import { appendParseLog } from './line-parse-log.js';
+import { maskSecrets, quotedOf } from '../_shared/line-text.js';
 
 const RAW_KEY    = 'line_raw_queue';
 const PENDING_KEY= 'line_pending';
@@ -132,6 +133,18 @@ export async function onRequestPost({ request, env }) {
     return json({ ok:true, parsed:0, msg:'no new messages' }, 200);
   }
 
+  // 🔒 예전에 가리지 않고 쌓인 글도 AI·기록으로 넘기기 전에 가린다 (webhook 은 저장할 때 이미 가림)
+  // ↩ 답장이면 어느 글에 단 답장인지 붙인다 — 원래 글은 큐에 남아 있을 때만 찾을 수 있다
+  const byMsgId = fresh.some(m => m.quotedMsgId)
+    ? new Map(queue.items.filter(x => x.raw && x.raw.msgId).map(x => [String(x.raw.msgId), x]))
+    : null;
+  const replyOf = new Map();
+  for (const m of fresh) {
+    m.text = maskSecrets(m.text);
+    const q = quotedOf(m, byMsgId);
+    if (q) replyOf.set(m.id, q);
+  }
+
   // 채팅방별로 묶어서 분석
   const byRoom = {};
   for (const m of fresh) {
@@ -165,7 +178,8 @@ export async function onRequestPost({ request, env }) {
       const t = new Date(Number(m.ts||0));
       const hh = String(t.getUTCHours()+9).padStart(2,'0').slice(-2);
       const mi = String(t.getUTCMinutes()).padStart(2,'0');
-      return `[${hh}:${mi}] ${m.sender||'?'}: ${m.text||''}`;
+      const q = replyOf.get(m.id);
+      return `[${hh}:${mi}] ${m.sender||'?'}: ${m.text||''}` + (q ? `\n  ↩답장대상: ${q.text}` : '');
     }).join('\n');
 
     try {
@@ -231,6 +245,8 @@ export async function onRequestPost({ request, env }) {
           parseSource,
           reason:      'Claude 가 무관 메시지로 분류',
         };
+        const reply = replyOf.get(m.id);
+        if (reply) logEntry.replyTo = { sender: reply.sender, ts: reply.ts, text: reply.text };
 
         if (matched) {
           if (matched.type === 'ignore') {
@@ -254,6 +270,16 @@ export async function onRequestPost({ request, env }) {
         .filter(it => it.type && it.type !== 'ignore')
         .map((it, i) => {
           const pend = buildPending(it, msgs, roomId, roomInfo, now, i, storeList);
+          // LINE 메시지 번호와 답장 대상 — 나중에 '완료' 답장을 원래 접수에 이어 붙이는 열쇠
+          const srcMsg = msgs.find(m => _findItemForMsg([it], m));
+          if (srcMsg) {
+            if (srcMsg.raw && srcMsg.raw.msgId) pend.lineMsgId = String(srcMsg.raw.msgId);
+            const reply = replyOf.get(srcMsg.id);
+            if (reply) {
+              pend.lineReplyToId = reply.msgId;
+              pend.lineReplyTo   = `${reply.sender ? reply.sender + ': ' : ''}${reply.text}`;
+            }
+          }
           // 매칭된 로그에 pendingId 채우기 + 매장 자동연결 정보 반영
           for (const log of allLogs) {
             if (log.matchedItem === it) {
@@ -585,6 +611,7 @@ async function parseWithClaude(apiKey, chatBlob, roomInfo) {
 - 이동단말기/무선/핸드스캐너/PDA → device_mgmt
 
 ## 규칙
+- '↩답장대상:' 줄은 바로 위 메시지가 답장한 원래 글이다. 위 메시지에 매장이 없으면 여기서 매장을 찾는다. 이 줄은 항목으로 만들지 말고 original 에도 넣지 않는다
 - 헤더 메시지(예: "* 신규") 자체는 ignore, 다음 메시지의 분류 힌트로만 사용
 - 같은 매장 + 같은 작업의 후속 보고는 같은 항목으로 묶기
 - status: 신규접수|진행중|완료|재방문필요|심사중
