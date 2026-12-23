@@ -29,6 +29,7 @@ export const SHIP_HOW = ['택배', '직접 전달'];
 export const SEND = { parcel: '택배 발송', direct: '직배' };
 export const EQUIP_HOW = { parcel: '택배', direct: '직배' };
 export const COND = { new: '신품', used: '중고' };
+export const GRADES = ['상', '중', '하'];   // 중고 등급 (선택). 직원에게만 보인다 — 매장이 보는 equipText 에는 넣지 않는다
 export const ROLES = ['사장', '점장', '직원'];
 
 // ── 시각 (KST) ─────────────────────────────────────────────────────────
@@ -177,8 +178,8 @@ export function missingOf(j) {
   }
   return m;
 }
-const equipLine = (e) => (e.condition && COND[e.condition] ? COND[e.condition] + ' ' : '') + e.name + ' ' + (qtyNum(e.qty) || 1) + '대';
-export const equipText = (j) => (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map(equipLine).join(', ');
+const equipLine = (e, staff) => (e.condition && COND[e.condition] ? COND[e.condition] + (staff && e.grade ? '(' + e.grade + ')' : '') + ' ' : '') + e.name + ' ' + (qtyNum(e.qty) || 1) + '대';
+export const equipText = (j) => (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map((e) => equipLine(e)).join(', ');
 export function titleOf(j) {
   if (kindOf(j) === 'equip') return equipText(j) || '장비 출고';
   if (kindOf(j) !== 'supplies') return 'A/S';
@@ -216,7 +217,7 @@ export const threadIdOf = (rid, i) => 'TR-talk-' + rid + (i ? '-' + i : '');
 /**
  * 등록 내용 → 저장할 작업들 (용지·라벨은 품목 하나가 작업 하나)
  * @param p   { rid, kind, store:{id,name,address,bizNo}, contactName, contactPhone, text, urgency, assignee, items:[{type,qty,etcName}], mode, amount, fromJobId,
- *              sendBy:'parcel'|'direct', equip:[{category,name,model,condition,qty,productId}] }
+ *              sendBy:'parcel'|'direct', equip:[{category,name,model,condition,grade,qty,productId}] }
  * @param who 저장하는 직원 이름 (서버가 로그인 계정에서 정한다)
  */
 export function buildJobs(p, who, now) {
@@ -251,14 +252,14 @@ export function buildJobs(p, who, now) {
   }
 
   if (p.kind === 'equip') {
-    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ category: str(e && e.category, 40), name: str(e && e.name, 80), ...(e && e.model ? { model: str(e.model, 60) } : {}), condition: COND[e && e.condition] ? e.condition : '', ...(e && e.productId ? { productId: str(e.productId, 80) } : {}), qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
+    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ category: str(e && e.category, 40), name: str(e && e.name, 80), ...(e && e.model ? { model: str(e.model, 60) } : {}), condition: COND[e && e.condition] ? e.condition : '', ...(e && e.condition === 'used' && GRADES.includes(e.grade) ? { grade: e.grade } : {}), ...(e && e.productId ? { productId: str(e.productId, 80) } : {}), qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
     if (!equipment.length) fail('need_item', '보낼 장비를 골라 주세요');
     if (!SEND[p.sendBy]) fail('need_how', '택배 발송인지 직배인지 골라 주세요');
     const assignee = p.sendBy === 'direct' ? str(p.assignee, 40) : '';
     return [{
       ...base(0), type: '장비출고', category: 'supplies', lineCategory: 'equip_out', address: str(st.address, 200), shipDate: '',
       sendBy: p.sendBy, equipment, notes: text, status: '요청접수',
-      thread: [root(0, '[장비 출고 · ' + SEND[p.sendBy] + '] ' + equipment.map((e) => (e.category ? e.category + ' ' : '') + equipLine(e)).join(', ') + (text ? '\n' + text : ''), assignee ? { assignee } : null)],
+      thread: [root(0, '[장비 출고 · ' + SEND[p.sendBy] + '] ' + equipment.map((e) => (e.category ? e.category + ' ' : '') + equipLine(e, true)).join(', ') + (text ? '\n' + text : ''), assignee ? { assignee } : null)],
     }];
   }
 

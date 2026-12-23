@@ -2,7 +2,7 @@
  * 💬 업무 메신저 — 업무 등록, 매장 찾기, 업무 카드 (규칙은 job-rules.js)
  */
 import {
-  AS_HOW, COND, ITEMS, ITEM_BY, KINDS, MODES, SEND, SHIP_HOW, URGENCY, equipText, hasRequest, isDirect, isDone, jobSort, kindOf, kstDay, lineText,
+  AS_HOW, COND, GRADES, ITEMS, ITEM_BY, KINDS, MODES, SEND, SHIP_HOW, URGENCY, equipText, hasRequest, isDirect, isDone, jobSort, kindOf, kstDay, lineText,
   looksSecret, missingOf, needsDeposit, normThread, planText, rootDone, rootsOf, stageOf, titleOf, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, store, thumbs } from './base.js';
@@ -92,7 +92,7 @@ function eqList() {
 const eqRow = (r, i) => `<div class="eqr">${r.productId ? `<div class="n"><small>${esc(r.category || '기타')}</small><b>${esc(r.name)}</b></div>`
   : `<div class="n two"><select data-eq="${i}" data-k="category" aria-label="장비 분류"><option value="">분류</option>${[...new Set([...S.cats, ...(r.category ? [r.category] : [])])].map((c) => `<option${c === r.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><input type="text" autocomplete="off" maxlength="80" data-eq="${i}" data-k="name" placeholder="장비 이름" aria-label="장비 이름" value="${esc(r.name)}"></div>`}
   <button type="button" class="x" data-do="deleq" data-i="${i}" aria-label="장비 빼기">×</button>
-  <select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
+  <div class="${r.condition === 'used' ? 'two' : ''}"><select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>${r.condition === 'used' ? `<select data-eq="${i}" data-k="grade" aria-label="중고 등급 (선택)"><option value="">등급</option>${GRADES.map((g) => `<option${r.grade === g ? ' selected' : ''}>${g}</option>`).join('')}</select>` : ''}</div>
   <label class="q"><input type="text" inputmode="numeric" data-eq="${i}" data-k="qty" aria-label="대수" value="${esc(r.qty)}">대</label></div>`;
 
 export function drawNew() {
@@ -267,7 +267,7 @@ document.addEventListener('click', (e) => {
     if (act === 'close') open = null;
     else if (act === 'equip') { closeJob(); startNew(fromJob(j, 'equip')); return; } else if (act === 'again') {
       closeJob(); const k = kindOf(j);
-      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { sendBy: SEND[j.sendBy] ? j.sendBy : '', equip: j.equipment.map((x) => ({ category: x.category || '', name: x.name || '', model: x.model || '', condition: x.condition || '', productId: x.productId || '', qty: String(x.qty || 1) })) } : {}) }); return;
+      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { sendBy: SEND[j.sendBy] ? j.sendBy : '', equip: j.equipment.map((x) => ({ category: x.category || '', name: x.name || '', model: x.model || '', condition: x.condition || '', grade: x.grade || '', productId: x.productId || '', qty: String(x.qty || 1) })) } : {}) }); return;
     } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), how: '', shipBy: '', sendBy: SEND[j.sendBy] ? j.sendBy : '', time: j.scheduleTime || '', date: act === 'plan' ? j.scheduleDate || '' : kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', photos: [] } };
     drawAll(); return;
   }
@@ -290,7 +290,10 @@ document.addEventListener('input', (e) => {
   const pw = (box) => { const w = box && box.querySelector('[data-pw]'); if (w) w.hidden = !looksSecret(t.value); };
   if (f) { F[f] = t.value; if (f === 'text') pw($('paneNew')); }
   if (item !== undefined) { F.items[item][k] = t.value; if (k === 'type') drawNew(); }
-  if (eq !== undefined) F.equip[eq][k] = t.value;
+  if (eq !== undefined) {
+    F.equip[eq][k] = t.value;
+    if (k === 'condition') { const top = $('eqList') ? $('eqList').scrollTop : 0; drawNew(); if ($('eqList')) $('eqList').scrollTop = top; }   // 중고일 때만 등급 칸이 나온다
+  }
   if (t.dataset.eqf) { F[t.dataset.eqf] = t.value; $('eqList').innerHTML = eqList(); }
   if (f === 'asEquip') suggest(t);
   if (d && open) { open.d[d] = t.value; if (d === 'text') pw(t.closest('.form')); if (d === 'to' && $('askSms')) $('askSms').href = $('askSms').getAttribute('href').replace(/^sms:[\d+]*/, 'sms:' + t.value.replace(/[^\d+]/g, '')); }

@@ -226,6 +226,8 @@ await t('장비 출고: 택배와 직배를 나누고, 직배 일정은 배정�
   for (const a of ['assign', 'plan']) assert.equal((await send(env, act(p, a, { assignee: '한바다', date: day }))).s, 400);
   const j = (await send(env, EQ({ equip: [{ category: '프린터', name: '영수증 프린터', model: 'M-1', productId: 'ec-1', qty: '1' }] }))).jobs[0];
   assert.deepEqual(j.equipment[0], { category: '프린터', name: '영수증 프린터', model: 'M-1', condition: '', productId: 'ec-1', qty: 1 }); assert.match(j.thread[0].text, /프린터 영수증 프린터 1대/); assert.deepEqual(C.missingOf(j), ['담당 미정']);
+  const g = (await send(env, EQ({ equip: [{ name: '저울', condition: 'used', grade: '상', qty: 1 }, { name: '포스', condition: 'new', grade: '하', qty: 1 }, { name: '스캐너', condition: 'used', grade: 'x', qty: 1 }] }))).jobs[0];
+  assert.deepEqual(g.equipment.map((e) => e.grade), ['상', undefined, undefined]); assert.match(g.thread[0].text, /중고\(상\) 저울 1대, 신품 포스 1대, 중고 스캐너 1대/); assert.ok(!C.equipText(g).includes('상'), '매장이 보는 글에는 등급이 없다');
   assert.equal((await send(env, act(j, 'plan', { date: day }))).error, 'need_assignee');
   const a = (await send(env, act(j, 'assign', { assignee: '오솔길' }))).job; assert.deepEqual([C.whoOf(a), C.stageOf(a), C.missingOf(a)[0]], ['오솔길', '담당 정함', '일정 미정']);
   assert.equal((await send(env, act(j, 'plan', { date: day }))).error, 'not_yours');   // 한바다는 담당이 아님
