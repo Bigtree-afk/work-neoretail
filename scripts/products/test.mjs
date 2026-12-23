@@ -1,0 +1,112 @@
+// 상품 목록 테스트 — 진짜 SQLite(node:sqlite). 네트워크·실데이터 안 씀 (이름은 지어낸 것이거나 공개된 모델명).
+//   node scripts/products/test.mjs
+import { DatabaseSync } from 'node:sqlite';
+import assert from 'node:assert/strict';
+import * as P from '../../functions/_shared/products.js';
+import { onRequestGet, onRequestPost } from '../../functions/api/products.js';
+import { ADMIN_EMAILS } from '../../functions/_shared/auth.js';
+import * as IMG from '../../functions/api/product-image.js';
+import { parseCsv, readProductFile, searchProducts } from '../../products/products-core.js';
+
+function d1() {
+  const db = new DatabaseSync(':memory:');
+  const st = (sql) => { let a = [];
+    const go = () => { const u = []; const q = sql.replace(/\?(\d+)/g, (_, n) => { u.push(a[n - 1]); return '?'; }); return { results: db.prepare(q).all(...u) }; };
+    return { bind(...x) { a = x; return this; }, go, async all() { return go(); }, async run() { return go(); }, async first() { return go().results[0] || null; } }; };
+  return { raw: db, prepare: st, async batch(l) { db.exec('BEGIN'); try { const r = l.map((s) => s.go()); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
+}
+const r2 = () => { const m = new Map(); return { m, async put(k, v) { m.set(k, v); }, async get(k) { return m.has(k) ? { body: m.get(k) } : null; } }; };
+const ADMIN = ADMIN_EMAILS[0], STAFF = 'a@example.com';
+const mk = () => ({ JOBS_DB: d1(), NEO_FILES: r2() });
+const who = (e) => (e ? { nsUser: { email: e } } : {});
+const get = async (env, e = STAFF, h = {}) => { const r = await onRequestGet({ env, data: who(e), request: new Request('https://t.invalid/api/products', { headers: h }) }); return { s: r.status, tag: r.headers.get('etag'), ...(r.status === 304 ? {} : await r.json()) }; };
+const send = async (env, b, e = ADMIN, type = 'application/json') => { const r = await onRequestPost({ env, data: who(e), request: new Request('https://t.invalid/api/products', { method: 'POST', headers: { 'content-type': type }, body: JSON.stringify(b) }) }); return { s: r.status, ...(await r.json()) }; };
+const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const img = async (env, q, body, e = ADMIN, type = 'image/jpeg') => { const r = await IMG.onRequestPost({ env, data: who(e), request: new Request('https://t.invalid/api/product-image?' + q, { method: 'POST', headers: { 'content-type': type }, body }) }); return { s: r.status, ...(await r.json()) }; };
+const imgGet = (env, q, e = STAFF) => IMG.onRequestGet({ env, data: who(e), request: new Request('https://t.invalid/api/product-image?' + q) });
+let n = 0; const t = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
+const ROWS = [
+  { code: 'A1', name: '카드체크기 K501', spec: '신품' }, { code: 'A2', name: '영수증프린터 SLK-TS100', spec: '중고', src: 'https://img.example.com/a.png', page: 'https://shop.example.com/1' },
+  { code: 'A3', name: '포스용지 79x70', unit: '박스' },
+];
+
+await t('분류: 체크기는 카드단말기, 가격체크기는 따로', () => {
+  const want = { '카드체크기 K501': '카드단말기', '체크기': '카드단말기', '가격체크기': '가격조회기·ESL', 'KTC-K400': '카드단말기', 'SC4200': '카드단말기', '무선단말기 C602Q': '무선단말기', '서명패드 K301': '서명패드',
+    '멀티패드(303F)': '리더기·멀티패드', '코세스 리더기 SC101': '리더기·멀티패드', '핸디스캐너 UV-6400': '스캐너', '고정스캐너 마젤란8400': '스캐너', '핸디터미널 DT-930': '핸디터미널', '핸디거치대 수직형': '핸디터미널',
+    '라벨프린터 SRP-770II': '프린터', '저울라벨 58x40': '용지·소모품', '단말용지': '용지·소모품', 'TS100 케이블': '부품·네트워크', 'K220D 스탠드': '부품·네트워크', '하나시스 키오스크 K220D': '키오스크', '포스 다이': '가구',
+    'PLU키보드': '금전함·키보드', '사각 금전함': '금전함·키보드', '일체형포스': 'POS', '서버PC': 'PC·모니터', '전자저울 CL-5200': '저울', '설치비': 'S/W·서비스', 'SPC 연고': '기타', '': '기타' };
+  for (const [k, v] of Object.entries(want)) assert.equal(P.classify(k), v, k);
+});
+await t('상태는 적혀 있을 때만 정한다', () => { assert.equal(P.condOf('체크기', '중고'), '중고'); assert.equal(P.condOf('체크기 신품'), '신품'); assert.equal(P.condOf('체크기'), ''); });
+await t('받아 올 주소는 바깥 https 만', () => {
+  for (const u of ['http://a.com/x.jpg', 'https://127.0.0.1/x', 'https://localhost/x', 'https://a.internal/x', 'https://u:p@a.com/x', 'https://a.com:8080/x', 'https://[::1]/x', 'javascript:alert(1)', 'file:///x', '']) assert.equal(P.safeWebUrl(u), '', u);
+  assert.equal(P.safeWebUrl('https://img.example.com/a b.png'), 'https://img.example.com/a%20b.png'); assert.equal(P.pageUrl('javascript:alert(1)'), '');
+});
+await t('CSV: 따옴표, 탭, EUC-KR, 단가는 읽지 않음', () => {
+  assert.deepEqual(parseCsv('a,"b ""x"", c"\r\n1,"2\n3"\n'), [['a', 'b "x", c'], ['1', '2\n3']]);
+  const csv = '\ufeff카테고리(추정),품목코드,품목명,규격,입고단가\n체크기·ESL,A1,"체크기, K501",신품,99000\n,,빈 줄,,\n';
+  assert.deepEqual(readProductFile(new TextEncoder().encode(csv)), [{ code: 'A1', name: '체크기, K501', spec: '신품' }]);
+  assert.deepEqual(readProductFile(Uint8Array.from([0xc7, 0xb0, 0xb8, 0xf1, 0xc4, 0xda, 0xb5, 0xe5, 0x2c, 0xc7, 0xb0, 0xb8, 0xf1, 0xb8, 0xed, 10, 0x31, 0x2c, 0x41])), [{ code: '1', name: 'A' }]);
+  assert.throws(() => readProductFile(new TextEncoder().encode('이름,값\n1,2')));
+});
+await t('미리보기는 저장하지 않고, 저장 뒤 다시 들여오면 그대로', async () => {
+  const env = mk(); let r = await send(env, { op: 'import', rows: ROWS, dryRun: true });
+  assert.deepEqual([r.added, r.changed, r.same], [3, 0, 0]); assert.equal((await get(env)).items.length, 0);
+  r = await send(env, { op: 'import', rows: ROWS }); assert.deepEqual([r.added, r.conflicts], [3, 0]);
+  r = await send(env, { op: 'import', rows: ROWS }); assert.deepEqual([r.added, r.changed, r.same], [0, 0, 3]);
+  const g = await get(env), a2 = g.items.find((x) => x.code === 'A2');
+  assert.deepEqual([a2.category, a2.cond, a2.photo, a2.photoTodo], ['프린터', '중고', null, true]);
+  assert.ok(!JSON.stringify(g.items).includes('img.example.com'), '받아 올 주소는 화면에 주지 않는다');
+});
+await t('이름이 바뀌어도 직원이 고친 분류와 사진은 남는다', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS });
+  assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { category: '무선단말기', maker: '코세스' } }, STAFF)).item.category, '무선단말기');
+  assert.equal((await img(env, 'id=ec-A1&from=own', JPG, STAFF)).s, 200);
+  const r = await send(env, { op: 'import', rows: [{ code: 'A1', name: '카드체크기 K501 (신형)', src: 'https://img.example.com/z.png' }] });
+  assert.deepEqual([r.changed, r.missing], [1, 2]);
+  const a = (await get(env)).items.find((x) => x.code === 'A1');
+  assert.deepEqual([a.name, a.category, a.maker, a.photo.kind, a.photoTodo], ['카드체크기 K501 (신형)', '무선단말기', '코세스', '직접 찍음', false]);
+});
+await t('들여오는 사이 고쳐진 줄은 덮지 않는다', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS });
+  const real = env.JOBS_DB.batch; env.JOBS_DB.batch = async (l) => { env.JOBS_DB.batch = real; await send(env, { op: 'save', id: 'ec-A3', patch: { memo: '먼저 고침' } }, STAFF); return real(l); };
+  const r = await send(env, { op: 'import', rows: ROWS.map((x) => ({ ...x, name: x.name + '!' })) });
+  assert.deepEqual([r.changed, r.conflicts], [3, 1]);
+  const a = (await get(env)).items.find((x) => x.code === 'A3'); assert.deepEqual([a.name, a.memo], ['포스용지 79x70', '먼저 고침']);
+});
+await t('권한과 형식', async () => {
+  const env = mk();
+  assert.equal((await get(env, '')).s, 401); assert.equal((await send(env, { op: 'import', rows: ROWS }, STAFF)).s, 403);
+  assert.equal((await send(env, { op: 'import', rows: ROWS }, ADMIN, 'text/plain')).s, 415); assert.equal((await send(env, { op: 'save', id: 'ec-없음', patch: {} })).s, 404);
+  await send(env, { op: 'import', rows: ROWS }); assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { category: '아무거나' } })).s, 400);
+  assert.equal((await get(env, STAFF)).canImport, false); assert.equal((await get(env, ADMIN)).canImport, true);
+});
+await t('바뀐 게 없으면 304, 고치면 새로', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS }); const { tag } = await get(env);
+  assert.equal((await get(env, STAFF, { 'if-none-match': 'W/' + tag })).s, 304);
+  await send(env, { op: 'save', id: 'ec-A1', patch: { memo: 'x' } }); assert.equal((await get(env, STAFF, { 'if-none-match': tag })).s, 200);
+});
+await t('사진: 파일은 버킷에, 표에는 이름만', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS });
+  assert.equal((await img(env, 'id=ec-A2&from=web', JPG, STAFF)).s, 403); assert.equal((await img(env, 'id=ec-A2&from=web', new Uint8Array([1, 2, 3, 4]))).s, 400);
+  assert.equal((await img(env, 'id=ec-A2&from=web', JPG, ADMIN, 'text/plain')).s, 415); assert.equal((await img(env, 'id=ec-A1&from=web', JPG)).s, 409);
+  const r = await img(env, 'id=ec-A2&from=web', JPG); assert.deepEqual([r.item.photo.kind, r.item.photo.page, r.item.photoTodo], ['판매처', 'https://shop.example.com/1', false]);
+  assert.equal(env.NEO_FILES.m.size, 1); assert.ok(r.item.photo.key.startsWith('products/ec-A2/'));
+  const g = await imgGet(env, 'key=' + encodeURIComponent(r.item.photo.key)); assert.equal(g.status, 200); assert.match(g.headers.get('cache-control'), /^private/);
+  for (const k of ['files/01ABC', 'products/../files/x.jpg', 'products/a/b/c.jpg']) assert.equal((await imgGet(env, 'key=' + encodeURIComponent(k))).status, 400, k);
+  assert.equal((await imgGet(env, 'key=x', '')).status, 401);
+});
+await t('웹 사진 받기: 옮겨 간 주소도 다시 확인하고, 사진이 아니면 버린다', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS }); const real = globalThis.fetch, seen = [];
+  const run = async (f) => { globalThis.fetch = async (u) => { seen.push(u); return f(u); }; try { return await imgGet(env, 'source=ec-A2', ADMIN); } finally { globalThis.fetch = real; } };
+  assert.equal((await run(() => new Response(JPG))).headers.get('content-type'), 'image/jpeg');
+  assert.equal((await run(() => new Response('<html>'))).status, 502);
+  seen.length = 0; assert.equal((await run(() => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } }))).status, 502); assert.equal(seen.length, 1);
+  assert.equal((await imgGet(env, 'source=ec-A2', STAFF)).status, 403); assert.equal((await imgGet(env, 'source=ec-A1', ADMIN)).status, 404);
+});
+await t('찾기', () => {
+  const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품·네트워크' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
+  const o = { equipmentOnly: true, categories: P.CATEGORIES }; const f = (q, x) => searchProducts(items, q, { ...o, ...x }).map((i) => i.id);
+  assert.deepEqual(f('k-501'), [2, 1]); assert.deepEqual(f('코세스 k501'), [1]); assert.deepEqual(f('용지'), []); assert.deepEqual(f('용지', { category: '용지·소모품' }), [3]); assert.deepEqual(f('숨김', { includeHidden: true }), [4]);
+});
+console.log(`\n${n}개 통과`);
