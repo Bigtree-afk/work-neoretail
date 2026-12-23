@@ -5,7 +5,7 @@ import {
   AS_HOW, COND, EQUIP_HOW, ITEMS, ITEM_BY, KINDS, MODES, SHIP_HOW, URGENCY, equipText, hasRequest, isDone, jobSort, kindOf, kstDay, lineText,
   looksSecret, missingOf, needsDeposit, normThread, rootDone, rootsOf, stageOf, titleOf, whoOf,
 } from './job-rules.js';
-import { $, S, addPhotos, api, comma, esc, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, store, thumbs } from './base.js';
+import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, store, thumbs } from './base.js';
 
 const newForm = () => ({ kind: '', store: null, unknown: false, name: '', phone: '', contact: '', text: '', urgency: '', assignee: '', asEquip: '', items: [{ type: ITEMS[0].type, qty: '', etcName: '' }], equip: [{ name: '', condition: '', qty: '1' }], mode: '', amount: '', photos: [], rid: rid(), from: '' });
 let F = newForm(), jobsOf = null, saved = null, saving = false, formErr = '';
@@ -60,7 +60,7 @@ const FORM = {
   as: () => `
     <div class="f"><label for="fText">증상</label><textarea id="fText" data-f="text" maxlength="2000" placeholder="예: 영수증이 안 나와요. 전원은 켜져 있어요">${esc(F.text)}</textarea></div>
     <div class="f"><span class="lb">급한 정도</span>${seg('urgency', URGENCY, F.urgency)}</div>
-    <div class="f two"><div><label for="fWho">담당</label><select id="fWho" data-f="assignee">${staffOpts(F.assignee)}</select></div><div><label for="fEq">장비 (선택)</label><input id="fEq" type="text" data-f="asEquip" maxlength="60" placeholder="예: 영수증 프린터" value="${esc(F.asEquip)}"></div></div>`,
+    <div class="f two"><div><label for="fWho">담당</label><select id="fWho" data-f="assignee">${staffOpts(F.assignee)}</select></div><div><label for="fEq">장비 (선택)</label><div class="ac"><input id="fEq" type="text" autocomplete="off" data-f="asEquip" maxlength="60" placeholder="예: 영수증 프린터" value="${esc(F.asEquip)}"><ul hidden></ul></div></div></div>`,
   supplies: () => `
     <div class="f"><span class="lb">품목과 수량</span>${F.items.map((r, i) => `<div class="row"><select data-item="${i}" data-k="type" aria-label="품목">${ITEMS.map((x) => `<option value="${esc(x.type)}"${x.type === r.type ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
       <input type="text" inputmode="numeric" data-item="${i}" data-k="qty" placeholder="${esc(ITEM_BY[r.type].unit)}" aria-label="수량(${esc(ITEM_BY[r.type].unit)})" value="${esc(r.qty)}">
@@ -71,7 +71,7 @@ const FORM = {
     ${F.mode === 'prepaid' || F.mode === 'postpaid' ? `<div class="f"><label for="fAmt">금액 (원, 모르면 비워 두세요)</label><input id="fAmt" type="text" inputmode="numeric" data-f="amount" value="${esc(F.amount)}"></div>` : ''}
     <div class="f"><label for="fText">메모 (선택)</label><textarea id="fText" data-f="text" maxlength="2000" placeholder="예: 후문으로 보내 주세요">${esc(F.text)}</textarea></div>`,
   equip: () => `
-    <div class="f"><span class="lb">보낼 장비</span>${F.equip.map((r, i) => `<div class="row eq"><input type="text" maxlength="80" data-eq="${i}" data-k="name" placeholder="장비 이름" aria-label="장비 이름" value="${esc(r.name)}">
+    <div class="f"><span class="lb">보낼 장비</span>${F.equip.map((r, i) => `<div class="row eq"><div class="ac"><input type="text" autocomplete="off" maxlength="80" data-eq="${i}" data-k="name" placeholder="장비 이름" aria-label="장비 이름" value="${esc(r.name)}"><ul hidden></ul></div>
       <select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
       <input type="text" inputmode="numeric" data-eq="${i}" data-k="qty" aria-label="대수" value="${esc(r.qty)}">
       <button type="button" class="x" data-do="deleq" data-i="${i}" aria-label="장비 빼기"${F.equip.length < 2 ? ' disabled' : ''}>×</button></div>`).join('')}
@@ -249,7 +249,7 @@ document.addEventListener('click', (e) => {
     if (act === 'close') open = null;
     else if (act === 'equip') { closeJob(); startNew(fromJob(j, 'equip')); return; } else if (act === 'again') {
       closeJob(); const k = kindOf(j);
-      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { equip: j.equipment.map((x) => ({ name: x.name || '', condition: x.condition || '', qty: String(x.qty || 1) })) } : {}) }); return;
+      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { equip: j.equipment.map((x) => ({ name: x.name || '', condition: x.condition || '', productId: x.productId || '', qty: String(x.qty || 1) })) } : {}) }); return;
     } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), how: '', shipBy: '', date: kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', photos: [] } };
     drawAll(); return;
   }
@@ -272,8 +272,24 @@ document.addEventListener('input', (e) => {
   const pw = (box) => { const w = box && box.querySelector('[data-pw]'); if (w) w.hidden = !looksSecret(t.value); };
   if (f) { F[f] = t.value; if (f === 'text') pw($('paneNew')); }
   if (item !== undefined) { F.items[item][k] = t.value; if (k === 'type') drawNew(); }
-  if (eq !== undefined) F.equip[eq][k] = t.value;
+  if (eq !== undefined) { F.equip[eq][k] = t.value; if (k === 'name') F.equip[eq].productId = ''; }
+  if (k === 'name' || f === 'asEquip') suggest(t);
   if (d && open) { open.d[d] = t.value; if (d === 'text') pw(t.closest('.form')); if (d === 'to' && $('askSms')) $('askSms').href = $('askSms').getAttribute('href').replace(/^sms:[\d+]*/, 'sms:' + t.value.replace(/[^\d+]/g, '')); }
+});
+// 장비 이름을 적으면 상품 목록에서 골라 넣을 수 있다. 목록에 없으면 적은 그대로 둔다
+const nameOf = (p) => [p.name, p.spec].filter(Boolean).join(' ').slice(0, 80);
+function suggest(t) {
+  const ul = t.nextElementSibling, l = findProducts(t.value); if (!ul) return;
+  ul.innerHTML = l.map((p) => `<li data-pid="${esc(p.id)}">${p.photo && /^\/api\//.test(p.photo.url || '') ? `<img src="${esc(p.photo.url)}" alt="" loading="lazy">` : ''}<span><b>${esc(p.name)}</b><small>${esc([p.spec, p.cond, p.category].filter(Boolean).join(' · '))}</small></span></li>`).join('');
+  ul.hidden = !l.length;
+}
+document.addEventListener('focusout', (e) => { const u = e.target.nextElementSibling; if (u && u.matches('.ac input ~ ul') && !e.target.getAttribute('role')) setTimeout(() => { u.hidden = true; }, 150); });
+document.addEventListener('mousedown', (e) => { if (e.target.closest('[data-pid]')) e.preventDefault(); });
+document.addEventListener('click', (e) => {
+  const li = e.target.closest('[data-pid]'), p = li && S.products.find((x) => String(x.id) === li.dataset.pid); if (!p) return;
+  const t = li.closest('.ac').querySelector('input'), i = t.dataset.eq;
+  if (i !== undefined) Object.assign(F.equip[i], { name: nameOf(p), productId: String(p.id), condition: { 신품: 'new', 중고: 'used' }[p.cond] || F.equip[i].condition }); else F.asEquip = p.name.slice(0, 60);
+  drawNew();
 });
 document.addEventListener('change', (e) => {
   const n = e.target.dataset.ph; if (n !== 'new' && n !== 'act') return;

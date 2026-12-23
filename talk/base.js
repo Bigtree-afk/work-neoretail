@@ -7,7 +7,7 @@
  */
 import { photoUrl, searchStores } from './job-rules.js';
 
-export const S = { me: null, staff: [], stores: null, storesErr: '', onLogin: null, onStores: null };
+export const S = { me: null, staff: [], products: [], stores: null, storesErr: '', onLogin: null, onStores: null };
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const rid = () => Date.now().toString(36) + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => (b % 36).toString(36)).join('');
@@ -50,6 +50,23 @@ export async function loadStores() {
     if (box) box.put(KEY, new Response(JSON.stringify(S.stores), { headers: { 'content-type': 'application/json', 'x-tag': res.headers.get('etag') || '' } })).catch(() => {});
   } catch (_) { if (!S.stores) S.storesErr = '매장 목록을 받지 못했어요. 새로고침해 주세요'; }
   done();
+}
+/**
+ * 상품 목록(/api/products, 화면은 /products/) — 장비 이름을 적을 때 골라 넣는다.
+ * 목록이 아직 없거나 받지 못해도 직접 적을 수 있으니 조용히 넘어간다.
+ */
+export async function loadProducts() {
+  try {
+    const res = await fetch('/api/products', { credentials: 'same-origin' }); if (!res.ok) return;
+    const d = await res.json(), eq = new Set((d.categories || []).filter((c) => c.equipment).map((c) => c.name));
+    S.products = (d.items || []).filter((p) => p && p.name && !p.hidden && eq.has(p.category));
+  } catch (_) { /* 직접 적는다 */ }
+}
+export function findProducts(q, limit = 8) {
+  const ks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!ks.length) return [];
+  const flat = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
+  return S.products.map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (n.startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
+    .filter((x) => x.s).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name, 'ko')).slice(0, limit).map((x) => x.p);
 }
 export const forget = async () => { S.stores = null; try { await caches.delete('nstalk-stores'); } catch (_) {} };
 

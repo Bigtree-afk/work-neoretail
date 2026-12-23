@@ -87,6 +87,7 @@ textarea{resize:vertical;min-height:76px}
 .row.eq{grid-template-columns:minmax(0,1fr) 84px 54px 38px}
 .ac{position:relative}.ac ul{list-style:none;position:absolute;left:0;right:0;top:100%;margin-top:3px;background:#fff;border:1px solid var(--ctl);border-radius:9px;box-shadow:0 10px 26px rgba(20,34,54,.18);z-index:5;max-height:330px;overflow:auto}
 .ac li{padding:10px 12px;border-bottom:1px solid #EEF1F5;cursor:pointer}.ac li b,.st b{display:block}.ac [aria-selected=true]{background:#E6EFFC}
+.ac li:has(img){display:flex;gap:10px;align-items:center}.ac li img{width:44px;height:44px;object-fit:contain;background:#F3F5F8;border-radius:7px}.ac li small{display:block}.row.eq .ac ul{width:min(330px,82vw);right:auto}
 .st{border:1px solid var(--navy);border-radius:9px;padding:9px 11px;display:flex;gap:8px;align-items:center}.st div{flex:1;min-width:0}
 .phs{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.ln .phs{margin:0}
 .ph{position:relative;width:76px;height:76px;border-radius:9px;overflow:hidden;background:#E5E9EF;display:block}.ln .ph{width:112px;height:112px}

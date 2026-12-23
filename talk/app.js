@@ -3,7 +3,7 @@
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
 import { ROOMS } from './job-rules.js';
-import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs } from './base.js';
+import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs } from './base.js';
 import { cache, calm, closeJob, copy, drawAll, drawFind, drawNew, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 
 const wide = matchMedia('(min-width:900px)'), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -259,7 +259,7 @@ async function boot() {
   let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
   if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
   S.me = r.me; S.staff = r.staff; rooms = r.rooms; last = r.last; vapid = r.vapid; $('who').textContent = r.me.name;
-  gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); recheck(); checkSub(); drawHint(); loop();
+  gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
   if (started) return; started = true;
   setInterval(recheck, 15e3);
 }

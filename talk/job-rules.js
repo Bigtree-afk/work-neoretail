@@ -244,7 +244,7 @@ export function buildJobs(p, who, now) {
   }
 
   if (p.kind === 'equip') {
-    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ name: str(e && e.name, 80), condition: COND[e && e.condition] ? e.condition : '', qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
+    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ name: str(e && e.name, 80), condition: COND[e && e.condition] ? e.condition : '', ...(e && e.productId ? { productId: str(e.productId, 80) } : {}), qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
     if (!equipment.length) fail('need_item', '보낼 장비를 적어 주세요');
     return [{
       ...base(0), type: '장비출고', category: 'supplies', lineCategory: 'equip_out', address: str(st.address, 200), shipDate: '',
