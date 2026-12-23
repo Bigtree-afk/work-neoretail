@@ -1,0 +1,280 @@
+/**
+ * 💬 업무 메신저 (2026-12-23) — 대화방, 알림, 설치, 로그인
+ *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
+ */
+import { ROOMS } from './job-rules.js';
+import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs } from './base.js';
+import { cache, calm, closeJob, copy, drawAll, drawFind, drawNew, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
+
+const wide = matchMedia('(min-width:900px)'), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let rooms = [], last = 0, room = '', msgs = {}, vapid = '', draft = {}, busyRoom = '', touched = Date.now();
+const R = (id) => rooms.find((r) => r.id === id) || {};
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+const dayOf = (ms) => new Date(ms).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
+const when = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? hhmm(ms) : new Date(ms).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }));
+const cut = (s, n) => { const t = String(s || '').replace(/\s+/g, ' '); return t.length > n ? t.slice(0, n) + '…' : t; };
+
+// ── 화면 옮기기 (주소의 # 뒤가 지금 보는 곳. 휴대폰의 뒤로 가기가 그대로 된다) ──
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith('job-')) { if (!room && wide.matches) show('all'); if (!document.body.dataset.view) view('rooms'); openJob(h.slice(4)); return; }
+  closeJob();
+  if (h.startsWith('room-') && ROOMS[h.slice(5)]) { show(h.slice(5)); return; }
+  if (['new', 'find', 'set'].includes(h)) { view(h); return; }
+  if (wide.matches) show(room || 'all'); else { room = ''; view('rooms'); }
+}
+function view(v) {
+  document.body.dataset.view = v;
+  if (['new', 'find', 'set'].includes(v)) document.body.dataset.side = v;
+  document.querySelectorAll('[data-go]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.go === v || (v === 'room' && b.dataset.go === 'rooms'))));
+  if (v === 'find') loadFind();
+  if (v === 'set') drawSet();
+}
+let inApp = false;   // 메신저 안에서 옮겨 온 적이 있나 (알림을 눌러 바로 열었을 때 뒤로 가면 앱 밖으로 나가 버린다)
+const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
+hooks.go = go;
+hooks.changed = () => { if (room) drawMsgs(true); };
+
+// ── 방 목록 ────────────────────────────────────────────────────────────
+function drawRooms() {
+  $('roomList').innerHTML = rooms.map((r) => `<button type="button" class="rm" data-room="${r.id}" aria-current="${r.id === room}"><span class="dot k-${r.id}" aria-hidden="true">${esc(r.name.slice(0, 1))}</span><span class="t"><b>${esc(r.name)}${r.mute ? ' <small>알림 꺼짐</small>' : ''}</b><small>${r.last ? esc(cut((r.last.author ? r.last.author + ': ' : '') + (r.last.text || '사진'), 46)) : '아직 글이 없어요'}</small></span><span class="n">${r.last ? `<small>${when(r.last.at)}</small>` : ''}${r.unread ? `<em aria-label="안 읽은 글 ${r.unread}개">${r.unread > 99 ? '99+' : r.unread}</em>` : ''}</span></button>`).join('');
+  const n = rooms.reduce((a, r) => a + (r.mute ? 0 : r.unread), 0);
+  document.title = (n ? '(' + n + ') ' : '') + '업무 메신저';
+  $('tabDot').hidden = !n; $('tabDot').textContent = n > 99 ? '99+' : n;
+  try { if (n) navigator.setAppBadge(n); else navigator.clearAppBadge(); } catch (_) {}
+}
+
+// ── 대화방 ─────────────────────────────────────────────────────────────
+async function show(id) {
+  if (room !== id) { room = id; $('box').value = draft[id] ? draft[id].text : ''; }
+  view('room'); $('roomName').textContent = ROOMS[id]; $('say').hidden = false; drawRooms(); drawDraft();
+  if (!msgs[id]) await older(true); else { drawMsgs(); bottom(); }
+  seen();
+}
+async function older(first) {
+  const id = room; if (busyRoom === id) return; busyRoom = id;
+  const box = msgs[id] || { list: [], more: true };
+  try {
+    const r = await api('?room=' + id + (box.list.length ? '&before=' + box.list[0].id : ''));
+    r.jobs.forEach(putJob); box.list = r.msgs.concat(box.list); box.more = r.more; box.err = ''; msgs[id] = box;
+  } catch (e) { box.err = e.message; if (!(e instanceof LoginNeeded)) msgs[id] = box; }
+  busyRoom = '';
+  if (room !== id) return;
+  const el = $('msgs'), h = el.scrollHeight - el.scrollTop; drawMsgs();
+  if (first) bottom(); else el.scrollTop = el.scrollHeight - h;
+}
+const bottom = () => { const el = $('msgs'); el.scrollTop = el.scrollHeight; };
+const atEnd = () => { const el = $('msgs'); return el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+
+function drawMsgs(keep) {
+  const b = msgs[room]; if (!b) return;
+  const el = $('msgs'), end = keep && atEnd(), top = el.scrollTop; let day = '', prev = null;
+  el.innerHTML = (b.err ? `<div class="err">${esc(b.err)} <button type="button" class="link" data-m="retry">다시 받기</button></div>` : '')
+    + (b.more && b.list.length ? '<button type="button" class="link more" data-m="older">지난 글 더 보기</button>' : '')
+    + (!b.list.length && !b.err ? '<div class="none">아직 글이 없어요. 아래에서 업무를 등록하거나 글을 적어 보세요.</div>' : '')
+    + b.list.map((m) => {
+      const d = dayOf(m.at), head = d !== day ? `<div class="day">${esc(d)}</div>` : '', who = head || !prev || prev.author !== m.author || m.at - prev.at > 300e3; day = d; prev = m;
+      return head + msgHtml(m, who);
+    }).join('');
+  if (keep) { if (end) bottom(); else el.scrollTop = top; }
+}
+function msgHtml(m, who) {
+  const j = m.jobId && cache.get(m.jobId), pic = thumbs(m.photos), tm = `<time>${m.state === 'fail' ? '' : m.state ? '보내는 중' : hhmm(m.at)}</time>`;
+  let body;
+  if (m.kind === 'job') body = `<button type="button" class="bub jobb" data-open="${esc(m.jobId)}"><span class="top"><b>${esc((j && j.storeName) || '업무')}</b>${j ? tags(j) : ''}</span><span class="tx">${esc(cut(m.text, 300))}</span><span class="in">열어서 이어 적기</span></button>${pic}`;
+  else if (m.kind === 'step') body = `<button type="button" class="bub step" data-open="${esc(m.jobId)}"><small>${esc((j && j.storeName) || '업무')}</small><span class="tx">${esc(cut(m.text, 300))}</span></button>${pic}`;
+  else body = (m.text ? `<div class="bub">${link(m.text)}</div>` : '') + pic + (m.state === 'fail' ? `<div class="err">${esc(m.err)} <button type="button" class="link" data-m="again" data-rid="${m.rid}">다시 보내기</button><button type="button" class="link" data-m="drop" data-rid="${m.rid}">지우기</button></div>` : '')
+    + (m.id && m.text ? `<span class="tools"><button type="button" class="link" data-m="make" data-id="${m.id}">업무로 만들기</button>${m.mine ? `<button type="button" class="link" data-m="del" data-id="${m.id}">지우기</button>` : ''}</span>` : '');
+  return `<div class="msg${m.mine ? ' me' : ''}">${who && !m.mine ? `<b class="au">${esc(m.author || 'work')}</b>` : ''}<div class="ln">${body}${tm}</div></div>`;
+}
+const link = (t) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
+function seen() {
+  const b = msgs[room], r = R(room); if (!b || document.hidden || document.body.dataset.view !== 'room' && !wide.matches) return;
+  const id = Math.max(0, ...b.list.map((m) => m.id || 0)); if (!id || !atEnd() || (r.read || 0) >= id) return;
+  r.read = id; r.unread = 0; drawRooms(); post({ op: 'read', room, id }).catch(() => { r.read = 0; });
+}
+
+const D = () => (draft[room] = draft[room] || { text: '', photos: [] });
+function drawDraft() { if (room) $('sayPics').innerHTML = photoBox(D().photos, 'say'); }
+function send() {
+  const d = D(), text = $('box').value.trim(), photos = photoKeys(d.photos); if (!room || (!text && !photos.length) || d.photos.some((p) => p.busy)) return;
+  const m = { rid: rid(), room, kind: 'text', author: S.me.name, mine: true, text, photos, at: Date.now(), state: 'send' };
+  (msgs[room] = msgs[room] || { list: [], more: false }).list.push(m); draft[room] = { text: '', photos: [] }; $('box').value = ''; grow(); drawDraft(); drawMsgs(); bottom(); push(m);
+}
+async function push(m) {
+  m.state = 'send'; drawMsgs(true);
+  try {
+    const r = await post({ op: 'say', rid: m.rid, room: m.room, text: m.text, photos: m.photos }), l = msgs[m.room].list;
+    if (l.some((x) => x.id === r.id)) l.splice(l.indexOf(m), 1); else m.sentId = r.id;   // 진짜 글이 오면 임시 글을 치운다
+    await sync(); if (room === m.room) drawMsgs(true);
+  } catch (e) { m.state = 'fail'; m.err = e.message; if (room === m.room) drawMsgs(true); }
+}
+
+// ── 새 글 받기 ─────────────────────────────────────────────────────────
+//   보고 있을 때만 묻는다: 최근 3분 안에 만졌으면 4초, 아니면 15초마다. 앱을 닫았을 때는 알림이 온다.
+let syncing = null, again = false;
+function sync() {
+  if (syncing) { again = true; return syncing; }
+  syncing = (async () => {
+    do {
+      again = false; const r = await api('?after=' + last);
+      if (!r.msgs) break;
+      last = r.last; r.jobs.forEach(putJob); const hit = new Set();
+      for (const m of r.msgs) {
+        const b = msgs[m.room];
+        if (m.kind === 'gone') { if (b) b.list = b.list.filter((x) => String(x.id) !== m.text); hit.add(m.room); continue; }
+        if (b && !b.list.some((x) => x.id === m.id)) { b.list = b.list.filter((x) => x.sentId !== m.id); b.list.push(m); }
+        R(m.room).last = { author: m.author, text: m.text, at: m.at }; hit.add(m.room);
+      }
+      rooms.forEach((x) => { x.unread = r.unread[x.id] || 0; });
+      if (hit.has(room)) { drawMsgs(true); seen(); }
+      drawRooms(); if (r.jobs.length) { calm('paneFind'); calm('sheet'); }
+      if (r.msgs.length === 200) again = true;
+    } while (again);
+  })().finally(() => { syncing = null; });
+  return syncing;
+}
+let timer = 0;
+function loop() { clearTimeout(timer); if (!S.me) return; timer = setTimeout(async () => { if (S.me && !document.hidden) { try { await sync(); } catch (_) {} } loop(); }, Date.now() - touched < 180e3 ? 4000 : 15000); }
+
+// ── 설정: 설치 · 알림 · 휴대폰 연결 ─────────────────────────────────────
+let installer = null, pairCode = '', setErr = '', subbed = false;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; drawSet(); drawHint(); });
+addEventListener('appinstalled', () => { installer = null; drawSet(); drawHint(); });
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const HOWTO = isIOS
+  ? '<ol><li>사파리에서 이 화면을 열어요.</li><li>공유 버튼을 눌러요. 안 보이면 점 세 개(⋯) 안에 있어요.</li><li><b>홈 화면에 추가</b>를 누르고 추가를 눌러요.</li><li>홈 화면에 생긴 <b>업무 메신저</b>를 열어요.</li></ol>'
+  : '<ol><li>크롬에서 이 화면을 열어요.</li><li>오른쪽 위 점 세 개(⋮)를 눌러요.</li><li><b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 눌러요.</li></ol>';
+
+function drawSet() {
+  const el = $('paneSet'); if (!S.me) return;
+  const push = !canPush() ? (isIOS && !installed ? '<p>아이폰은 홈 화면에 설치한 앱에서만 알림을 켤 수 있어요. 먼저 위 순서로 설치해 주세요.</p>' : '<p>이 브라우저에서는 알림을 받을 수 없어요. 휴대폰이면 업데이트한 뒤 다시 열어 주세요(아이폰은 iOS 16.4부터).</p>')
+    : Notification.permission === 'denied' ? '<p>이 기기에서 알림이 막혀 있어요. 휴대폰 설정에서 업무 메신저의 알림을 허용해 주세요.</p>'
+    : subbed ? '<p>이 기기로 알림이 와요.</p><div class="acts"><button type="button" class="mini" data-s="test">알림 시험</button><button type="button" class="mini" data-s="off">이 기기 알림 끄기</button></div>'
+    : '<p>앱을 닫아 둬도 새 업무와 글을 알려 드려요.</p><button type="button" class="go" data-s="on">알림 켜기</button>';
+  el.innerHTML = `<h2>설정</h2>${setErr ? `<div class="err" role="alert">${esc(setErr)}</div>` : ''}
+    <section><h3>앱 설치</h3>${installed ? '<p>이 기기에 설치돼 있어요.</p>' : installer ? '<p>한 번 누르면 이 기기에 설치돼요.</p><button type="button" class="go" data-s="install">앱 설치하기</button>' : HOWTO}</section>
+    <section><h3>알림</h3>${push}${rooms.map((r) => `<label class="ck"><input type="checkbox" data-mute="${r.id}"${r.mute ? '' : ' checked'}> ${esc(r.name)} 방 알림</label>`).join('')}<small>담당으로 정해지면 방 알림을 꺼도 알려 드려요.</small></section>
+    <section><h3>휴대폰 연결</h3><p>휴대폰 앱에서 구글 로그인이 안 되면, 여기서 번호를 만들어 앱에 적어 주세요. 번호는 5분 동안 한 번만 쓸 수 있어요. 다른 사람에게 알려 주지 마세요.</p>${pairCode ? `<div class="code">${esc(pairCode.slice(0, 4))} ${esc(pairCode.slice(4))}</div>` : ''}<button type="button" class="mini" data-s="pair">${pairCode ? '새 번호 만들기' : '번호 만들기'}</button></section>
+    <section><h3>${esc(S.me.name)}</h3><button type="button" class="mini" data-s="logout">이 기기에서 로그아웃</button><small>같은 브라우저로 쓰는 work 화면도 함께 로그아웃돼요.</small></section>`;
+}
+/** 처음 쓰는 휴대폰에 설치와 알림을 한 줄로 권한다 */
+function drawHint() {
+  const h = $('hint'), need = isPhone && !installed ? 'install' : canPush() && !subbed && Notification.permission === 'default' ? 'push' : '';
+  h.hidden = !need || store.get('hint_' + need) || !S.me;
+  if (!h.hidden) h.innerHTML = `<span>${need === 'install' ? '홈 화면에 설치하면 앱처럼 쓰고 알림도 받을 수 있어요.' : '알림을 켜면 앱을 닫아 둬도 새 업무를 알려 드려요.'}</span><button type="button" class="mini" data-s="hint-go">${need === 'install' ? '설치 방법' : '알림 켜기'}</button><button type="button" class="x" data-s="hint-no" data-n="${need}" aria-label="닫기">×</button>`;
+}
+const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const swReady = () => navigator.serviceWorker.ready;
+async function turnOn() {
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('알림을 허용해야 켤 수 있어요');
+  const reg = await swReady(), opt = { userVisibleOnly: true, applicationServerKey: keyBytes(vapid) };
+  let sub; try { sub = await reg.pushManager.subscribe(opt); } catch (_) { const o = await reg.pushManager.getSubscription(); if (o) await o.unsubscribe(); sub = await reg.pushManager.subscribe(opt); }
+  await post({ op: 'sub', sub: sub.toJSON(), label: isIOS ? '아이폰' : /Android/.test(navigator.userAgent) ? '안드로이드' : 'PC' }); subbed = true;
+}
+const mySub = async () => (canPush() ? (await swReady()).pushManager.getSubscription() : null);
+async function checkSub() { try { const s = await mySub(); subbed = !!s && Notification.permission === 'granted'; if (subbed) await post({ op: 'sub', sub: s.toJSON(), label: isPhone ? '휴대폰' : 'PC' }); } catch (_) { subbed = false; } drawSet(); drawHint(); }
+
+const SET = {
+  async install() { installer.prompt(); await installer.userChoice; installer = null; },
+  on: turnOn,
+  async off() { const s = await mySub(); if (s) { await post({ op: 'unsub', endpoint: s.endpoint }); await s.unsubscribe(); } subbed = false; },
+  async test() { const s = await mySub(); await post({ op: 'test', endpoint: s && s.endpoint }); },
+  async pair() { pairCode = (await post({ op: 'pair' })).code; setTimeout(() => { pairCode = ''; drawSet(); }, 300e3); },
+  async logout() { try { await SET.off(); } catch (_) {} await fetch('/api/auth', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {}); await forget(); msgs = {}; rooms = []; showLogin(); },
+  async 'hint-go'() { if (isPhone && !installed) go('set'); else await turnOn(); },
+  async 'hint-no'(b) { store.set('hint_' + b.dataset.n, 1); },
+};
+
+// ── 누르기 ─────────────────────────────────────────────────────────────
+document.addEventListener('click', async (e) => {
+  touched = Date.now();
+  const b = e.target.closest('button'); if (!b) return;
+  const { go: g, room: r, open: o, m, s, view: v, unph } = b.dataset;
+  if (g) { go(g === 'rooms' ? '' : g); return; }
+  if (r) { go('room-' + r); return; }
+  if (o) { go('job-' + o); return; }
+  if (v) { $('viewImg').src = '/api/file?key=' + encodeURIComponent(v); $('viewer').showModal(); return; }
+  if (unph === 'say') { D().photos.splice(Number(b.dataset.i), 1); drawDraft(); return; }
+  if (b.id === 'back') { go(''); return; }
+  if (b.id === 'jobX') { $('job').close(); return; }
+  if (b.id === 'viewX') { $('viewer').close(); return; }
+  if (b.id === 'sayGo') { send(); return; }
+  if (b.id === 'sayNew') { startNew({ kind: ROOMS[room] && room !== 'all' ? room : '', text: $('box').value.trim(), photos: D().photos }); draft[room] = { text: '', photos: [] }; $('box').value = ''; grow(); drawDraft(); return; }
+  if (m) {
+    const l = msgs[room], x = l && l.list.find((q) => (b.dataset.rid ? q.rid === b.dataset.rid : String(q.id) === b.dataset.id));
+    if (m === 'older') older(); else if (m === 'retry') older(true);
+    else if (m === 'again') push(x); else if (m === 'drop') { l.list.splice(l.list.indexOf(x), 1); drawMsgs(true); } else if (m === 'make') startNew({ kind: room !== 'all' ? room : '', text: x.text });
+    else if (m === 'del') { b.disabled = true; try { await post({ op: 'del', id: x.id }); await sync(); } catch (err) { b.disabled = false; b.textContent = err.message; } }
+    return;
+  }
+  if (s && SET[s]) { b.disabled = true; setErr = ''; try { await SET[s](b); } catch (err) { setErr = err.message || '하지 못했어요'; if (s === 'hint-go') go('set'); } drawSet(); drawHint(); }
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.dataset.ph === 'say') { addPhotos(t.files, D().photos, drawDraft); t.value = ''; }
+  if (t.dataset.mute) { const r = R(t.dataset.mute); r.mute = !t.checked; drawRooms(); try { await post({ op: 'mute', room: r.id, on: r.mute }); } catch (err) { r.mute = !r.mute; setErr = err.message; drawSet(); } }
+});
+const grow = () => { const t = $('box'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; };
+$('box').addEventListener('input', () => { D().text = $('box').value; grow(); });
+$('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isPhone) { e.preventDefault(); send(); } });
+$('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
+for (const d of ['job', 'viewer']) $(d).addEventListener('click', (e) => { if (e.target === $(d)) $(d).close(); });
+$('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
+$('sayPic').innerHTML = photoBtn('say');
+
+// ── 로그인 ─────────────────────────────────────────────────────────────
+function gate(msg) { $('app').hidden = !!msg; $('gate').hidden = !msg; $('gateMsg').textContent = msg || ''; if (!msg) { $('gbtn').innerHTML = ''; $('pairBox').hidden = true; } }
+let gsi = null;
+async function showLogin(msg) {
+  S.me = null; clearTimeout(timer); forget(); closeJob();
+  if (/ Line\/|KAKAOTALK/i.test(navigator.userAgent)) {   // LINE·카톡 안에서는 구글 로그인과 설치가 막힌다
+    const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1');
+    const kakao = /KAKAOTALK/i.test(navigator.userAgent);
+    gate('이 화면은 ' + (isIOS ? '사파리' : '크롬') + '에서 열어야 로그인하고 설치할 수 있어요.');
+    $('gbtn').innerHTML = `<a class="go" href="${esc(kakao ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href) : u)}">브라우저로 열기</a>`; return;
+  }
+  gate(msg || '회사에 등록된 구글 계정으로 로그인해 주세요.'); $('pairBox').hidden = false;
+  try {
+    const wl = await (await fetch('/api/whitelist', { cache: 'no-store' })).json();
+    if (!wl.googleClientId) throw 0;
+    gsi = gsi || new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => { gsi = null; no(); }; document.head.append(s); });
+    await gsi; if (S.me) return;
+    google.accounts.id.initialize({ client_id: wl.googleClientId, auto_select: false, ux_mode: 'popup', callback: async (r) => {
+      const res = await fetch('/api/auth', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credential: r.credential }) }).catch(() => null), j = res ? await res.json().catch(() => ({})) : {};
+      if (res && res.ok && j.ok) boot(); else showLogin(j.error === 'not_allowed' ? '등록되지 않은 계정이에요. 관리자에게 권한을 요청해 주세요.' : '로그인하지 못했어요. 다시 눌러 주세요.');
+    } });
+    $('gbtn').innerHTML = ''; google.accounts.id.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', text: 'signin_with', shape: 'pill', locale: 'ko_KR' });
+  } catch (_) { if (!S.me) $('gbtn').textContent = '구글 로그인 버튼을 불러오지 못했어요.'; }
+}
+$('pairBox').addEventListener('submit', async (e) => {
+  e.preventDefault(); const er = $('pairErr'); er.hidden = true;
+  const res = await fetch('/api/auth/pair', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: $('pairCode').value }) }).catch(() => null), j = res ? await res.json().catch(() => ({})) : {};
+  if (res && res.ok) { $('pairCode').value = ''; boot(); } else { er.textContent = j.message || '인터넷 연결을 확인하고 다시 눌러 주세요'; er.hidden = false; }
+});
+
+let started = false;
+async function boot() {
+  let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
+  if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
+  S.me = r.me; S.staff = r.staff; rooms = r.rooms; last = r.last; vapid = r.vapid; $('who').textContent = r.me.name;
+  gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
+  if (started) return; started = true;
+  setInterval(recheck, 15e3);
+}
+S.onLogin = showLogin;
+S.onStores = () => document.querySelectorAll('[data-picker]').forEach((h) => h._show && h._show());
+addEventListener('hashchange', () => { inApp = true; if (S.me) route(); });
+wide.addEventListener('change', () => { if (S.me) route(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) { touched = Date.now(); sync().catch(() => {}); seen(); recheck(); loop(); } });
+// 아이폰은 자판이 올라와도 화면 높이를 줄이지 않는다 → 보이는 만큼만 쓰게 해서 글 쓰는 칸이 가려지지 않게
+if (isIOS && window.visualViewport) {
+  const fit = () => { const v = window.visualViewport, a = $('app').style, end = atEnd(); a.height = v.height + 'px'; a.top = v.offsetTop + 'px'; a.bottom = 'auto'; if (end) bottom(); };
+  for (const x of ['resize', 'scroll']) window.visualViewport.addEventListener(x, fit);
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/talk/sw.js', { scope: '/talk/' }).catch(() => {});
+  navigator.serviceWorker.addEventListener('message', (e) => { const d = e.data || {}; if (d.type === 'new' && S.me) sync().catch(() => {}); if (d.type === 'go' && typeof d.hash === 'string') go(d.hash); });
+}
+boot();
