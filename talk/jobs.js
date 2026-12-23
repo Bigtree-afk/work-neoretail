@@ -225,8 +225,8 @@ function askBox(j) {
   const to = digits(open.d.to), sms = 'sms:' + to + (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(askText(j));
   return `<div class="form"><b>확인 링크를 만들었어요${to ? '. 받는 분 ' + esc(open.d.to) : ''}</b>
     <div class="f pre">${esc(askText(j))}</div>
-    <div class="acts">${navigator.share ? '<button type="button" class="mini on" data-do="share">카톡으로 보내기</button>' : ''}${isPhone && to ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
-    <div class="wh" style="margin-top:6px">${navigator.share ? '카톡으로 보내기를 누르고 카카오톡을 골라 주세요. ' : '글을 복사해서 카톡에 붙여 넣어 주세요. '}카톡 친구가 아니면 번호로 친구를 추가한 뒤 보낼 수 있어요.</div></div>`;
+    <div class="acts">${isPhone && to ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}${navigator.share ? '<button type="button" class="mini" data-do="share">카톡으로 보내기</button>' : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
+    <div class="wh" style="margin-top:6px">${isPhone ? (to ? '' : '문자로 보내려면 번호를 적고 링크를 다시 만들어 주세요. ') : '문자는 휴대폰 메신저에서 보내면 편해요. '}문자가 안 간다고 하면 글을 카톡으로 보내거나(친구만 돼요), 매장에서 바로 확인받아 주세요.</div></div>`;
 }
 
 const askForm = (j, at) => ({ id: j.id, at, mode: 'ask', rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', to: j.contactPhone || '', photos: [] } });
