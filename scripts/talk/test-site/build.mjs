@@ -27,5 +27,7 @@ edit('ok/index.html', ['<title>장비 설치 확인', '<title>[테스트] 장비
 // 접속 번호: KV test_codes = { SHA-256: 가짜 직원 메일 }. 번호는 저장소에 적지 않는다
 edit('functions/api/auth/pair.js', ['const email = ((r.results || [])[0] || {}).email;',
   "const fixed = JSON.parse((await env.STORES_KV.get('test_codes')) || '{}');\n  const email = ((r.results || [])[0] || {}).email || fixed[await sha('pair:' + code)];"]);
+// 상품 들여오기는 관리자만 된다. 테스트 사이트에서는 관리자의 가짜 메일(user1)이 그 자리를 맡는다
+edit('functions/api/products.js', ["ADMIN_EMAILS.includes(String(email || '').toLowerCase())", "email === 'user1@test.invalid'"]);
 writeFileSync(join(out, 'index.html'), '<!DOCTYPE html><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=/talk/"><title>메신저 테스트</title>');
 writeFileSync(join(out, '_headers'), '/*\n  X-Robots-Tag: noindex\n  Cache-Control: no-cache, must-revalidate\n');
