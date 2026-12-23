@@ -67,7 +67,7 @@ export async function loadProducts() {
 export function findProducts(q, limit = 8, cat = '') {
   const flat = (s) => String(s || '').toLowerCase().replace(/[\s\-_]+/g, '');
   const ks = String(q || '').split(/\s+/).map(flat).filter(Boolean); if (!ks.length && !cat) return [];
-  return S.products.filter((p) => !cat || p.category === cat).map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (!ks.length ? 1 : n.startsWith(ks[0]) || flat(p.model).startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
+  return S.products.filter((p) => !cat || p.category === cat).map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (!ks.length ? 1 : flat(p.category).startsWith(ks[0]) ? 4 : n.startsWith(ks[0]) || flat(p.model).startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
     .filter((x) => x.s).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name, 'ko')).slice(0, limit).map((x) => x.p);
 }
 export const forget = async () => { S.stores = null; try { await caches.delete('nstalk-stores'); } catch (_) {} };
