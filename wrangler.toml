@@ -28,6 +28,12 @@ binding = "AI"
 binding = "ATTACHMENTS"
 bucket_name = "ns-attachments"
 
+# 📷 상품 사진 — neo files(네오 자료실, aiflyer.uk)와 같은 버킷의 products/ 아래에만 쓴다.
+#   자료실 사이트는 자기 files 표에 적힌 파일만 보여 주므로 상품 사진은 거기에 나오지 않는다.
+[[r2_buckets]]
+binding = "NEO_FILES"
+bucket_name = "neo-files"
+
 # 🗄 작업(jobs) D1 — scripts/jobs-d1/README.md 순서대로 DB 를 만든 뒤 주석을 풀고 database_id 를 채운다.
 #   (바인딩이 없으면 JOBS_BACKEND 와 상관없이 예전 KV 방식 그대로)
 #   2026-12-22 전환: DB 만들고 KV 작업 2,375건 옮김 (내용 동일 확인). 되돌릴 때는 JOBS_BACKEND 만 "kv" 로.

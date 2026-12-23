@@ -1026,6 +1026,17 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - `/api/jobs` 응답 모양은 두 방식이 같다 → 화면 코드는 저장소를 몰라도 된다.
 - 옮기기·되돌리기·테스트: `scripts/jobs-d1/README.md`, `scripts/jobs-d1/test/README.md`
 
+## 📦 상품 목록 규칙 (`/products/`, 2026-12-23)
+
+- 이카운트 품목 + 사진. work 화면과 메신저가 `GET /api/products` 하나를 함께 쓴다. 규칙은 `functions/_shared/products.js`, 화면 공용 함수와 고르기 창(`pickProduct`)은 `products/products-core.js`.
+- **사진은 DB 에 넣지 않는다.** neo files(R2 버킷 `neo-files`)의 `products/` 아래에 두고 D1 `products` 표에는 파일 이름만 적는다.
+- 원가·판매가는 이 목록에 넣지 않는다. 매장에 보이는 메신저에서도 쓰기 때문이다.
+- "체크기"는 카드 체크기(카드단말기)다. 가격 체크기만 `가격조회기·ESL`.
+- 들여오기는 이름·규격·단위만 이카운트 값으로 바꾼다. 직원이 고친 분류·상태와 사진은 덮지 않고, 상품을 지우지도 않는다.
+- 업무에 적을 때는 상품 `id` 와 그때 `name` 을 함께 적는다.
+- 실제 품목 파일과 사진 출처 목록은 저장소에 올리지 않는다 (공개 저장소).
+- 테스트: `node scripts/products/test.mjs`
+
 ## 🤖 Qwen(Workers AI) 사용 규칙 (2026-12-22)
 
 - Qwen 은 **반드시** `functions/_shared/qwen.js` 의 `runQwen(env, { feature, messages, maxTokens })` 로 부른다. `env.AI.run()` 직접 호출 금지 — 하루 상한을 건너뛰게 된다.
