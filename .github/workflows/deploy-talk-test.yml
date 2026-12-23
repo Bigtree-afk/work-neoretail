@@ -1,0 +1,23 @@
+name: Deploy Messenger Test Site
+
+# 메신저 테스트 사이트 전용 — talk-test 브랜치에 푸시하면 https://work-talk-test.pages.dev 로 배포.
+# 운영(work.neoretail.net)과 프로젝트·DB·KV·사진 보관함이 모두 달라 영향이 없다.
+on:
+  push:
+    branches: [talk-test]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/talk/test-site/build.mjs dist-talk-test
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 47fe6e69c0f12d671ca1b1e666916b6a
+          workingDirectory: dist-talk-test
+          command: pages deploy . --project-name work-talk-test --branch=talk-test --commit-message "Talk test ${{ github.sha }}"

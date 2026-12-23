@@ -1,0 +1,21 @@
+# 메신저 테스트 사이트 전용. 운영(work.neoretail.net)과 데이터·사진·로그인이 모두 따로다.
+name = "work-talk-test"
+pages_build_output_dir = "."
+compatibility_date = "2026-04-22"
+
+[vars]
+JOBS_BACKEND = "d1"
+TALK = "on"
+
+[[kv_namespaces]]
+binding = "STORES_KV"
+id = "ff43b963b2aa4523a250e6bb36c5acb2"
+
+[[r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "work-talk-test"
+
+[[d1_databases]]
+binding = "JOBS_DB"
+database_name = "work-talk-test"
+database_id = "9ca2b258-e761-4ae3-a021-2ecdc09e46bf"
