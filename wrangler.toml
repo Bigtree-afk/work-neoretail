@@ -11,7 +11,7 @@ JOBS_BACKEND = "d1"
 #   계정 전체 무료분 10,000 을 work 3,000 · van 1,500 · 나머지(r.retic.uk 등) 5,500 으로 나눔
 AI_DAILY_NEURONS = "3000"
 # 업무 메신저(/talk/) — "off" | "admin"(관리자 계정만) | "on"(등록된 직원 모두). JOBS_BACKEND="d1" 일 때만 켜짐
-TALK = "off"
+TALK = "admin"
 
 [[kv_namespaces]]
 binding = "STORES_KV"
