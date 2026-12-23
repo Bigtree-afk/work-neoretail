@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1E3A5F">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-title" content="업무 메신저">
+<title>업무 메신저</title>
+<link rel="manifest" href="/talk/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/talk/icon-180.png">
+<link rel="icon" href="/talk/icon-192.png">
+<link rel="stylesheet" href="/talk/talk.css">
+</head>
+<body>
+<div id="gate">
+  <img src="/talk/icon-192.png" width="72" height="72" alt="">
+  <h1>업무 메신저</h1>
+  <p id="gateMsg">불러오는 중이에요</p>
+  <div id="gbtn"></div>
+  <form id="pairBox" hidden>
+    <label for="pairCode">또는 연결 번호로 로그인</label>
+    <div class="two"><input id="pairCode" type="text" autocomplete="off" autocapitalize="characters" maxlength="10" placeholder="ABCD 2345"><button class="go">로그인</button></div>
+    <small>이미 로그인된 PC에서 업무 메신저의 설정, 휴대폰 연결을 열면 번호를 만들 수 있어요.</small>
+    <div class="err" id="pairErr" role="alert" hidden></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <aside id="rooms">
+    <header><h1>업무 메신저</h1><span id="who"></span></header>
+    <div id="hint" hidden></div>
+    <nav id="roomList" aria-label="대화방"></nav>
+  </aside>
+  <main id="chat">
+    <header><button type="button" id="back" aria-label="방 목록으로">‹</button><h1 id="roomName"></h1></header>
+    <div id="msgs" role="log" aria-label="대화"></div>
+    <div id="say" hidden>
+      <div id="sayPics"></div>
+      <div class="bar"><button type="button" class="mini on" id="sayNew">업무 등록</button><span id="sayPic"></span>
+      <textarea id="box" rows="1" maxlength="2000" placeholder="글 쓰기" aria-label="글 쓰기"></textarea><button type="button" class="go" id="sayGo">보내기</button></div>
+    </div>
+  </main>
+  <div id="side">
+    <div id="sideTabs"><button type="button" data-go="new">업무 등록</button><button type="button" data-go="find">매장 찾기</button><button type="button" data-go="set">설정</button></div>
+    <section id="paneNew"></section>
+    <section id="paneFind"></section>
+    <section id="paneSet"></section>
+  </div>
+  <nav id="tabs" aria-label="메뉴">
+    <button type="button" data-go="rooms">대화<em id="tabDot" hidden></em></button><button type="button" data-go="new">등록</button><button type="button" data-go="find">매장 찾기</button><button type="button" data-go="set">설정</button>
+  </nav>
+</div>
+
+<dialog id="job" aria-label="업무"><button type="button" class="x" id="jobX" aria-label="닫기">×</button><div id="sheet"></div></dialog>
+<dialog id="viewer" aria-label="사진"><button type="button" class="x" id="viewX" aria-label="닫기">×</button><img id="viewImg" alt="올린 사진"></dialog>
+<noscript>이 화면은 자바스크립트를 켜야 쓸 수 있어요.</noscript>
+<script type="module" src="/talk/app.js"></script>
+</body>
+</html>

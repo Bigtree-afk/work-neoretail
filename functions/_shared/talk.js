@@ -1,0 +1,142 @@
+/**
+ * 💬 업무 메신저 서버 공용 (2026-12-23) — 스위치, 표, 직원 확인, 알림 보내기, 업무에 기록 붙이기
+ *
+ * 스위치 wrangler.toml TALK
+ *   "off"   아무것도 읽거나 쓰지 않는다
+ *   "admin" 관리자 계정(ADMIN_EMAILS)만 쓴다 — 실제 휴대폰으로 먼저 써 볼 때
+ *   "on"    등록된 직원 모두
+ * 작업 저장소가 D1 일 때만 켜진다. 표는 작업과 같은 D1(work-jobs)에 처음 쓸 때 만든다 (작업 표는 안 바꿈).
+ */
+import { jobsUseD1, mtimeMs } from './jobs-d1.js';
+import { loadWhitelist, isAllowed, ADMIN_EMAILS } from './auth.js';
+import { newVapid, sendPush } from './webpush.js';
+import { ROOMS, RegError, applyAction, isRid, kindOf, threadIdOf } from '../../talk/job-rules.js';
+
+export const json = (obj, status = 200, extra) => new Response(JSON.stringify(obj), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(extra || {}) },
+});
+export const parse = (s) => { try { return JSON.parse(s); } catch (_) { return null; } };
+export const talkMode = (env) => { const m = String((env && env.TALK) || '').trim().toLowerCase(); return (m === 'on' || m === 'admin') && jobsUseD1(env) ? m : 'off'; };
+
+const TABLES = [
+  // 대화 글. 업무 등록·처리도 글 한 줄로 남는다. rid 가 같으면 두 번 들어가지 않는다
+  `CREATE TABLE IF NOT EXISTS talk_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, rid TEXT NOT NULL UNIQUE, room TEXT NOT NULL, kind TEXT NOT NULL,
+     email TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, job_id TEXT NOT NULL DEFAULT '', photos TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS talk_messages_room ON talk_messages (room, id)`,
+  `CREATE TABLE IF NOT EXISTS talk_reads (email TEXT NOT NULL, room TEXT NOT NULL, last_id INTEGER NOT NULL, PRIMARY KEY (email, room))`,
+  `CREATE TABLE IF NOT EXISTS talk_push (endpoint TEXT PRIMARY KEY, email TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS talk_mute (email TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (email, room))`,
+  // 서버가 스스로 만드는 값: 알림 열쇠, 기존 화면에서 들어온 업무를 어디까지 옮겼는지
+  `CREATE TABLE IF NOT EXISTS talk_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  // 휴대폰 연결 번호, 설치 확인 링크 — 번호와 링크 그대로는 저장하지 않고 SHA-256 만 남긴다
+  `CREATE TABLE IF NOT EXISTS talk_pair (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS talk_tries (at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS talk_confirms (hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, asked_by TEXT NOT NULL, asked_email TEXT NOT NULL, created_at INTEGER NOT NULL,
+     expires INTEGER NOT NULL, photos INTEGER NOT NULL DEFAULT 0, done_at INTEGER, done_by TEXT)`,
+];
+const ready = new WeakSet();
+export async function ensure(db) {
+  if (ready.has(db)) return;
+  await db.batch(TABLES.map((s) => db.prepare(s)));
+  ready.add(db);
+}
+
+/** 직원 확인. 명단에서 빠진 사람은 세션이 남아 있어도 바로 막는다 */
+export async function staffOf(env, data) {
+  const email = data && data.nsUser && data.nsUser.email;
+  if (!email) return { res: json({ error: 'login_required' }, 401, { 'x-ns-auth': 'required' }) };
+  const wl = await loadWhitelist(env), admin = ADMIN_EMAILS.includes(email), mode = talkMode(env);
+  if (!isAllowed(wl, email)) return { res: json({ error: 'login_required' }, 401, { 'x-ns-auth': 'required' }) };
+  if (mode === 'off' || (mode === 'admin' && !admin)) return { off: true, res: json({ on: false }) };
+  const users = Array.isArray(wl.data && wl.data.users) ? wl.data.users : [];
+  const me = users.find((u) => u && String(u.email || '').trim().toLowerCase() === email);
+  await ensure(env.JOBS_DB);
+  return {
+    email, admin, mode, name: String((me && me.name) || '').trim() || email.split('@')[0],
+    staff: [...new Set(users.map((u) => String((u && u.name) || '').trim()).filter(Boolean))],
+    people: users.map((u) => ({ email: String((u && u.email) || '').trim().toLowerCase(), name: String((u && u.name) || '').trim() })).filter((u) => u.email),
+  };
+}
+
+export async function sha(s) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** 알림 열쇠: 처음 한 번 서버가 만들어 D1 에 둔다. 동시에 만들어도 먼저 들어간 하나만 쓴다 */
+export async function vapidOf(db) {
+  const get = () => db.prepare(`SELECT v FROM talk_state WHERE k = 'vapid'`).first();
+  let r = await get();
+  if (!r) { await db.prepare(`INSERT INTO talk_state (k, v) VALUES ('vapid', ?1) ON CONFLICT(k) DO NOTHING`).bind(JSON.stringify(await newVapid())).run(); r = await get(); }
+  return parse(r.v);
+}
+
+/**
+ * 알림 보내기 (저장이 끝난 뒤, 응답을 기다리게 하지 않고)
+ * @param o { room, from(email), title, body, tag, url, must:[email] }  must: 그 방 알림을 꺼도 받는 사람(담당이 된 직원 등)
+ */
+export async function notify(env, mode, o, fetcher) {
+  const db = env.JOBS_DB, wl = await loadWhitelist(env);
+  const [subs, mute] = await db.batch([
+    db.prepare(`SELECT endpoint, email, p256dh, auth FROM talk_push WHERE email <> ?1`).bind(o.from || ''),
+    db.prepare(`SELECT email FROM talk_mute WHERE room = ?1`).bind(o.room),
+  ]);
+  const quiet = new Set((mute.results || []).map((r) => r.email)), must = new Set(o.must || []);
+  const to = (subs.results || []).filter((s) => isAllowed(wl, s.email) && (mode === 'on' || ADMIN_EMAILS.includes(s.email)) && (!quiet.has(s.email) || must.has(s.email)));
+  if (!to.length) return 0;
+  const vapid = await vapidOf(db), gone = []; let ok = 0;
+  const payload = { title: o.title.slice(0, 80), body: o.body.slice(0, 180), tag: o.tag, url: o.url };
+  await Promise.all(to.map(async (s) => { const r = await sendPush(s, payload, vapid, fetcher); if (r === 'gone') gone.push(s.endpoint); else if (r === 'ok') ok++; }));
+  if (gone.length) await db.prepare(`DELETE FROM talk_push WHERE endpoint IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(gone)).run();
+  return ok;
+}
+
+/** 대화 글 넣기 문장. guard 가 있으면 그 작업이 정확히 그 내용으로 저장된 때만 넣는다 */
+export function msgStmt(db, m, guard) {
+  const v = [m.rid, m.room, m.kind, m.email, m.author, m.text, m.jobId || '', JSON.stringify(m.photos || []), m.at];
+  const cols = `INSERT INTO talk_messages (rid, room, kind, email, author, text, job_id, photos, at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9`;
+  return guard
+    ? db.prepare(`${cols} WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?10 AND data = ?11) ON CONFLICT(rid) DO NOTHING RETURNING id`).bind(...v, guard.id, guard.data)
+    : db.prepare(`${cols} WHERE true ON CONFLICT(rid) DO NOTHING RETURNING id`).bind(...v);
+}
+
+const RETRY = 6;
+/**
+ * 작업 하나에 기록을 붙이고 대화 글을 함께 저장한다.
+ * version 이 그대로일 때만 고치고, 그사이 바뀌었으면 다시 읽어 붙인다. 업무와 글은 한 묶음이라 하나만 남지 않는다.
+ * @param extra (job) => D1 문장들. 같은 묶음에 넣는다
+ */
+export async function actOnJob(db, p, who, email, extra) {
+  const id = String(p.jobId || '').slice(0, 120);
+  if (!id || !isRid(p.rid)) throw new RegError('bad_request', '업무를 다시 골라 주세요');
+  for (let i = 0; i < RETRY; i++) {
+    const [row, dead] = await db.batch([
+      db.prepare(`SELECT data, version FROM jobs WHERE id = ?1`).bind(id),
+      db.prepare(`SELECT thread_id FROM deleted_threads WHERE thread_id IN (?1, ?2)
+                  UNION SELECT thread_id FROM deleted_thread_children WHERE thread_id = ?2`).bind(threadIdOf(p.rid), String(p.rootId || '')),
+    ]);
+    const cur = (row.results || [])[0], job = cur && parse(cur.data);
+    if (!job) throw new RegError('deleted', '삭제된 업무예요', 410);
+    if ((dead.results || []).length) throw new RegError('deleted', '삭제된 기록이에요', 410);
+    const now = Date.now(), r = applyAction(job, p, who, now);
+    if (!r.changed) return { job, dup: true };
+    // 저장된 시각보다 항상 뒤로 → 직원 PC 시계가 조금 빨라도 이 기록이 옛 것으로 밀리지 않는다
+    r.job.updatedAt = Math.max(now, mtimeMs(job) + 1);
+    const data = JSON.stringify(r.job), added = r.job.thread.find((e) => e.threadId === threadIdOf(p.rid));
+    const room = ROOMS[kindOf(r.job)] ? kindOf(r.job) : 'all';
+    const res = await db.batch([
+      db.prepare(`UPDATE jobs SET data = ?1, mtime = ?2, version = version + 1, saved_at = ?3 WHERE id = ?4 AND version = ?5 RETURNING version`)
+        .bind(data, r.job.updatedAt, now, id, cur.version),
+      msgStmt(db, { rid: p.rid, room, kind: 'step', email, author: who, text: added.text, jobId: id, photos: (added.attachments || []).map((a) => a.key), at: now }, { id, data }),
+      ...(extra ? extra(r.job, data) : []),
+    ]);
+    if ((res[0].results || []).length) return { job: r.job, dup: false, text: added.text, room, msgId: ((res[1].results || [])[0] || {}).id };
+    await new Promise((ok) => setTimeout(ok, 15 + Math.random() * 40 * (i + 1)));   // 다른 사람이 먼저 저장함 → 다시 읽는다
+  }
+  throw new RegError('busy', '여러 명이 함께 저장하고 있어요. 다시 눌러 주세요', 503);
+}
+export const failed = (e) => {
+  if (e instanceof RegError) return json({ error: e.code, message: e.message }, e.status);
+  console.error('[talk]', e && e.message);
+  return json({ error: 'save_failed', message: '저장하지 못했어요. 다시 눌러 주세요' }, 500);
+};
