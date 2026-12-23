@@ -334,6 +334,18 @@ function runStoreSearch() {
 }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
+/* 🗺 네이버 지도 주소검색 링크 — 층·호·(동/건물명)이 붙으면 검색이 안 맞을 수 있어 도로명+건물번호(또는 지번)까지만 검색어로 쓴다.
+   일반 https 링크라 휴대폰·PC 모두 열린다. 한글이 없는 값('.' 등)은 '' → 버튼 숨김. */
+function _naverMapUrl(addr) {
+  const full = String(addr || '').replace(/\s+/g, ' ').trim();
+  if (!/[가-힣]/.test(full)) return '';
+  const num = '\\s*(?:지하\\s*)?\\d+(?:-\\d+)?(?![\\d-]|번?[가-힣]?길|[\\d,.·]*가)';
+  const m = full.match(new RegExp('^.*?[가-힣\\d](?:로|길)' + num))                          // 도로명 + 건물번호
+         || full.match(/^.*?[가-힣\d](?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?(?![\d-]|[\d,.·]*가|\s*(?:층|호)(?![가-힣]))/);   // 동·리 + 지번
+  const q = m ? m[0] : full.replace(/\(.*$/, '').trim() || full;
+  return 'https://map.naver.com/p/search/' + encodeURIComponent(q);
+}
+
 window.openStoreDetail = function(storeId) {
   const s = _storesAll().find(x => x.id === storeId);
   if (!s) { alert('매장을 찾을 수 없습니다'); return; }
@@ -359,7 +371,8 @@ window.openStoreDetail = function(storeId) {
   const phone = s.ceoTel || s.tel || s.phone;
   if (phone) actions.push(`<a class="m-btn call" href="tel:${esc(String(phone).replace(/\s/g,''))}">📞 전화</a>`);
   const addr = s.addr || s.address;
-  if (addr) { const _ae=encodeURIComponent(addr); actions.push(`<button class="m-btn map" onclick="location.href='tmap://search?name=${_ae}';setTimeout(function(){window.open('https://tmap.life/search?query=${_ae}','_blank')},1500)">🗺 지도</button>`); }
+  const mapUrl = _naverMapUrl(addr);
+  if (mapUrl) actions.push(`<a class="m-btn map" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer">🗺 지도</a>`);
   actions.push(`<button class="m-btn close" onclick="closeStoreDetail()">닫기</button>`);
   document.getElementById('mStoreActions').innerHTML = actions.join('');
   document.getElementById('storeDetailModal').classList.add('show');
