@@ -202,7 +202,7 @@ function actForm(j, k, th, roots) {
   if (m === 'prep') h += area('메모 (선택)');
   if (m === 'plan') h += `<div class="f two"><input type="date" data-d="date" aria-label="직배 날짜" min="${kstDay(Date.now())}" value="${esc(d.date)}"><input type="time" data-d="time" aria-label="직배 시각 (선택)" value="${esc(d.time)}"></div>` + area('메모 (선택). 예: 도착 30분 전에 전화');
   if (m === 'ship') h += s('sendBy', SEND) + `<div class="f">${date}</div>` + area('메모 (선택). 예: 송장 번호') + pics;
-  if (m === 'ask') h += '<div class="f">매장 사장님이나 점장님이 누를 확인 링크를 만들어요. 로그인 없이 열리고 14일 동안 쓸 수 있어요.</div>' + (j.installAskedAt ? '<div class="warn">새로 만들면 앞에 보낸 링크는 못 쓰게 돼요.</div>' : '');
+  if (m === 'ask') h += '<div class="f">매장 사장님이나 점장님이 누를 확인 링크를 만들어요. 로그인 없이 열리고 14일 동안 쓸 수 있어요.</div>' + askTo(j) + (j.installAskedAt ? '<div class="warn">새로 만들면 앞에 보낸 링크는 못 쓰게 돼요.</div>' : '');
   if (m === 'done' && k === 'as') h += s('how', same(AS_HOW)) + area('한 일. 예: 프린터 케이블을 다시 꽂아 정상 출력') + pics;
   if (m === 'done' && k === 'equip') h += '<div class="warn">매장이 설치 확인을 누르면 저절로 완료돼요. 확인을 받을 수 없을 때만 까닭을 적고 끝내 주세요.</div>' + area('예: 전화로 설치 확인함');
   if (m === 'done' && k === 'supplies') {
@@ -215,26 +215,31 @@ function actForm(j, k, th, roots) {
 
 // 설치 확인 링크 전하기: 직원 휴대폰의 문자 창을 채워서 열어 준다 (보내기는 직원이 누른다)
 const askText = (j) => `안녕하세요, 담당 ${S.me.name}입니다.\n${j.storeName}에 설치한 장비(${equipText(j)})를 확인하시고 아래에서 "설치 확인" 버튼을 눌러 주세요.\n${open.link}`;
-function askBox(j) {
+const digits = (s) => String(s || '').replace(/[^\d+]/g, '');
+/** 받는 분: 매장에 적힌 담당자를 눌러 고르거나 번호를 적는다 */
+function askTo(j) {
   const st = storeOf(j) || {}, ps = [...(st.people || [])]; if (j.contactPhone && !ps.some((p) => p.phone === j.contactPhone)) ps.unshift({ name: j.contactName, role: '', phone: j.contactPhone });
-  const to = open.d.to.replace(/[^\d+]/g, ''), sms = 'sms:' + to + (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(askText(j));
-  return `<div class="form"><b>확인 링크를 만들었어요</b>
-    <div class="f"><label for="askTo">받는 분 번호</label>${ps.length ? `<div class="seg">${ps.slice(0, 4).map((p) => `<button type="button" data-to="${esc(p.phone)}" aria-pressed="${open.d.to === p.phone}">${esc([p.name, p.role].filter(Boolean).join(' ') || p.phone)}</button>`).join('')}</div>` : ''}<input id="askTo" type="tel" data-d="to" placeholder="010-0000-0000" value="${esc(open.d.to)}"></div>
+  return `<div class="f"><label for="askTo">전화받은 분 번호</label>${ps.length ? `<div class="seg">${ps.slice(0, 4).map((p) => `<button type="button" data-to="${esc(p.phone)}" aria-pressed="${open.d.to === p.phone}">${esc([p.name, p.role].filter(Boolean).join(' ') || p.phone)}</button>`).join('')}</div>` : ''}<input id="askTo" type="tel" data-d="to" maxlength="20" placeholder="010-0000-0000" value="${esc(open.d.to)}"><small>기록에 남아요. 그 자리에서 바로 확인받을 때는 비워 두세요.</small></div>`;
+}
+function askBox(j) {
+  const to = digits(open.d.to), sms = 'sms:' + to + (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(askText(j));
+  return `<div class="form"><b>확인 링크를 만들었어요${to ? '. 받는 분 ' + esc(open.d.to) : ''}</b>
     <div class="f pre">${esc(askText(j))}</div>
-    <div class="acts">${isPhone ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}${navigator.share ? '<button type="button" class="mini" data-do="share">카톡 등으로 보내기</button>' : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
-    ${isPhone ? '' : '<div class="wh" style="margin-top:6px">문자는 휴대폰 메신저에서 이 업무를 열어 보내면 편해요.</div>'}</div>`;
+    <div class="acts">${navigator.share ? '<button type="button" class="mini on" data-do="share">카톡으로 보내기</button>' : ''}${isPhone && to ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
+    <div class="wh" style="margin-top:6px">${navigator.share ? '카톡으로 보내기를 누르고 카카오톡을 골라 주세요. ' : '글을 복사해서 카톡에 붙여 넣어 주세요. '}카톡 친구가 아니면 번호로 친구를 추가한 뒤 보낼 수 있어요.</div></div>`;
 }
 
+const askForm = (j, at) => ({ id: j.id, at, mode: 'ask', rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', to: j.contactPhone || '', photos: [] } });
 async function doAct() {
   const o = open, j = o && cache.get(o.id); if (!j || o.busy) return;
-  const { photos, ...d } = o.d, ask = o.mode === 'ask', body = ask ? { op: 'confirm', rid: o.rid, jobId: j.id } : { op: 'act', rid: o.rid, jobId: j.id, action: o.mode, ...d, photos: photoKeys(photos) };
-  if (!body.rootId) delete body.rootId; delete body.to;
+  const { photos, ...d } = o.d, ask = o.mode === 'ask', body = ask ? { op: 'confirm', rid: o.rid, jobId: j.id, to: o.d.to } : { op: 'act', rid: o.rid, jobId: j.id, action: o.mode, ...d, photos: photoKeys(photos) };
+  if (!body.rootId) delete body.rootId; if (!ask) delete body.to;
   o.busy = true; o.err = ''; drawAll();
   try {
     const r = await post(body);
     if (!hasRequest(r.job, o.rid)) throw new Error('저장을 확인하지 못했어요. 다시 눌러 주세요');
     putJob(r.job); o.busy = false;
-    if (ask) { o.link = r.url; o.d.to = o.d.to || r.job.contactPhone || ''; } else { setPend(pend().concat({ body, who: S.me.email, at: Date.now(), n: 0 })); if (open === o) open = null; }
+    if (ask) o.link = r.url; else { setPend(pend().concat({ body, who: S.me.email, at: Date.now(), n: 0 })); if (open === o) open = o.mode === 'ship' ? askForm(r.job, o.at) : null; }   // 출고를 적으면 바로 매장 확인받기로 이어진다
   } catch (e) {
     o.busy = false; o.err = e.message; if (e.code === 'again') o.rid = rid();
     if (['already_done', 'root_closed', 'deleted'].includes(e.code)) refresh(j.id);
@@ -296,7 +301,7 @@ document.addEventListener('input', (e) => {
   }
   if (t.dataset.eqf) { F[t.dataset.eqf] = t.value; $('eqList').innerHTML = eqList(); }
   if (f === 'asEquip') suggest(t);
-  if (d && open) { open.d[d] = t.value; if (d === 'text') pw(t.closest('.form')); if (d === 'to' && $('askSms')) $('askSms').href = $('askSms').getAttribute('href').replace(/^sms:[\d+]*/, 'sms:' + t.value.replace(/[^\d+]/g, '')); }
+  if (d && open) { open.d[d] = t.value; if (d === 'text') pw(t.closest('.form')); }
 });
 // A/S 의 장비 칸: 적으면 상품 목록에서 골라 넣을 수 있다. 목록에 없으면 적은 그대로 둔다
 const nameOf = (p) => [p.name, p.spec].filter(Boolean).join(' ').slice(0, 80);

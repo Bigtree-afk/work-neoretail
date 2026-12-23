@@ -199,6 +199,9 @@ const ok = async (env, t, b, o = {}) => { const r = await okPost({ env, waitUnti
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), shipped = async (env) => { const j = (await send(env, EQ())).jobs[0]; assert.equal((await send(env, act(j, 'ship', { sendBy: 'direct', date: C.kstDay(Date.now()) }))).job.shipHow, '직배'); return j; };
 await t('장비 출고 → 설치 확인 요청 → 매장이 누르면 언제 누가 확인했는지 남고 완료', async () => {
   const env = mk(), j0 = (await send(env, EQ())).jobs[0]; assert.equal((await send(env, { op: 'confirm', rid: rid(), jobId: j0.id })).error, 'need_ship');
+  const s0 = await shipped(env); assert.equal((await send(env, { op: 'confirm', rid: rid(), jobId: s0.id, to: '12' })).error, 'bad_phone');
+  const sent = (await send(env, { op: 'confirm', rid: rid(), jobId: s0.id, to: '010 1234 5678' })).job; assert.equal(sent.installAskedTo, '010-1234-5678'); assert.match(sent.thread.at(-1).text, /요청함 · 010-1234-5678$/);
+  assert.deepEqual(['0212345678', '0311234567', '0212345'].map(C.phoneText), ['02-1234-5678', '031-123-4567', '0212345']);
   const j = await shipped(env), c = await send(env, { op: 'confirm', rid: rid(), jobId: j.id }), tk = c.url.split('#')[1]; assert.equal(C.stageOf(c.job), '설치 확인 대기'); assert.match(tk, /^[0-9a-f]{40}$/);
   assert.ok(!JSON.stringify(env.JOBS_DB.raw.prepare('SELECT * FROM talk_confirms').all()).includes(tk));   // 링크 번호는 저장하지 않음
   const v = await ok(env, tk, { op: 'open' }); assert.deepEqual(v, { s: 200, ok: true, store: '노을마트', items: '중고 포스 2대, 신품 영수증 프린터 1대', shipDate: C.kstDay(Date.now()), how: '직배', staff: '한바다', roles: ['사장', '점장', '직원'] });

@@ -29,6 +29,7 @@ export const SHIP_HOW = ['택배', '직접 전달'];
 export const SEND = { parcel: '택배 발송', direct: '직배' };
 export const EQUIP_HOW = { parcel: '택배', direct: '직배' };
 export const COND = { new: '신품', used: '중고' };
+export const phoneText = (n) => String(n || '').replace(/^(02|0\d{2,3}?)(\d{3,4})(\d{4})$/, '$1-$2-$3');
 export const GRADES = ['상', '중', '하'];   // 중고 등급 (선택). 직원에게만 보인다 — 매장이 보는 equipText 에는 넣지 않는다
 export const ROLES = ['사장', '점장', '직원'];
 
@@ -284,7 +285,7 @@ export function buildJobs(p, who, now) {
 // ── 이어 처리 ─────────────────────────────────────────────────────────
 /**
  * 작업에 처리 기록 하나를 붙인 새 작업을 돌려준다 (원본은 그대로).
- * @param p { rid, action:'note'|'assign'|'plan'|'deposit'|'prep'|'ship'|'ask'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date?, time? }
+ * @param p { rid, action:'note'|'assign'|'plan'|'deposit'|'prep'|'ship'|'ask'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date?, time?, to? }
  *   'installed' | 'trouble' 는 매장이 설치 확인 화면에서 누른 것. 서버만 보낸다 (직원 요청은 받지 않음)
  * @return  { job, changed }  이미 반영된 요청이면 changed:false
  */
@@ -345,8 +346,10 @@ export function applyAction(job, p, who, now) {
     add('진행', mdLabel(d) + ' 출고 · ' + EQUIP_HOW[p.sendBy] + (text ? ' · ' + text : ''), { regStep: 'ship' });
   } else if (p.action === 'ask' && kind === 'equip') {
     if (!job.shippedAt) fail('need_ship', '출고를 먼저 적어 주세요', 409);
-    Object.assign(next, { installAskedAt: new Date(now).toISOString(), installAskedBy: who });
-    add('진행', '매장에 설치 확인을 요청함', { regStep: 'ask' });
+    const to = str(p.to, 20), n = to.replace(/\D/g, '');
+    if (to && !/^0\d{8,11}$/.test(n)) fail('bad_phone', '받는 분 번호를 다시 확인해 주세요');   // 비워 두면 그 자리에서 확인받는 것
+    Object.assign(next, { installAskedAt: new Date(now).toISOString(), installAskedBy: who, installAskedTo: phoneText(n) });
+    add('진행', '매장에 설치 확인을 요청함' + (n ? ' · ' + phoneText(n) : ''), { regStep: 'ask' });
   } else if (p.action === 'installed' && kind === 'equip') {
     Object.assign(next, { installOkAt: new Date(now).toISOString(), installOkBy: who });
     add('완료', kstStamp(now) + ' ' + who + ' 님이 설치 확인 완료함' + (text ? ' · ' + text : ''), { regStep: 'installed', byStore: true });

@@ -212,7 +212,7 @@ const OPS = {
   /** 설치 확인 링크 (14일). 새로 만들면 같은 업무의 앞 링크는 못 쓴다 */
   async confirm(ctx, me, p, db) {
     const token = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join(''), hash = await sha('ok:' + token), now = Date.now();
-    const r = await actOnJob(db, { rid: p.rid, jobId: p.jobId, action: 'ask' }, me.name, me.email, (job, d) => [
+    const r = await actOnJob(db, { rid: p.rid, jobId: p.jobId, action: 'ask', to: p.to }, me.name, me.email, (job, d) => [
       db.prepare(`DELETE FROM talk_confirms WHERE job_id = ?1 AND done_at IS NULL AND EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND data = ?2)`).bind(job.id, d),
       db.prepare(`INSERT INTO talk_confirms (hash, job_id, asked_by, asked_email, created_at, expires) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2 AND data = ?7)`)
         .bind(hash, job.id, me.name, me.email, now, now + 14 * DAY, d),
