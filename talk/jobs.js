@@ -2,17 +2,18 @@
  * 💬 업무 메신저 — 업무 등록, 매장 찾기, 업무 카드 (규칙은 job-rules.js)
  */
 import {
-  AS_HOW, COND, EQUIP_HOW, ITEMS, ITEM_BY, KINDS, MODES, SHIP_HOW, URGENCY, equipText, hasRequest, isDone, jobSort, kindOf, kstDay, lineText,
-  looksSecret, missingOf, needsDeposit, normThread, rootDone, rootsOf, stageOf, titleOf, whoOf,
+  AS_HOW, COND, ITEMS, ITEM_BY, KINDS, MODES, SEND, SHIP_HOW, URGENCY, equipText, hasRequest, isDirect, isDone, jobSort, kindOf, kstDay, lineText,
+  looksSecret, missingOf, needsDeposit, normThread, planText, rootDone, rootsOf, stageOf, titleOf, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, store, thumbs } from './base.js';
 
-const newForm = () => ({ kind: '', store: null, unknown: false, name: '', phone: '', contact: '', text: '', urgency: '', assignee: '', asEquip: '', items: [{ type: ITEMS[0].type, qty: '', etcName: '' }], equip: [{ name: '', condition: '', qty: '1' }], mode: '', amount: '', photos: [], rid: rid(), from: '' });
+const newForm = () => ({ kind: '', store: null, unknown: false, name: '', phone: '', contact: '', text: '', urgency: '', assignee: '', asEquip: '', items: [{ type: ITEMS[0].type, qty: '', etcName: '' }], equip: [], sendBy: '', eqQ: '', eqCat: '', mode: '', amount: '', photos: [], rid: rid(), from: '' });
 let F = newForm(), jobsOf = null, saved = null, saving = false, formErr = '';
 let find = { store: null, jobs: null, err: '' };
 let open = null;                       // 펼친 업무 { id, at, mode, d(입력값), rid, err, busy, ask }
 export const cache = new Map();        // 업무 id → 최신 내용 (대화방 카드도 이것을 본다)
 export const hooks = { changed() {}, go() {} };
+S.onProducts = () => calm('paneNew');
 
 /** 서버가 돌려준 업무로 모든 화면을 맞춘다 */
 export function putJob(j) {
@@ -71,13 +72,28 @@ const FORM = {
     ${F.mode === 'prepaid' || F.mode === 'postpaid' ? `<div class="f"><label for="fAmt">금액 (원, 모르면 비워 두세요)</label><input id="fAmt" type="text" inputmode="numeric" data-f="amount" value="${esc(F.amount)}"></div>` : ''}
     <div class="f"><label for="fText">메모 (선택)</label><textarea id="fText" data-f="text" maxlength="2000" placeholder="예: 후문으로 보내 주세요">${esc(F.text)}</textarea></div>`,
   equip: () => `
-    <div class="f"><span class="lb">보낼 장비</span>${F.equip.map((r, i) => `<div class="row eq"><div class="ac"><input type="text" autocomplete="off" maxlength="80" data-eq="${i}" data-k="name" placeholder="장비 이름" aria-label="장비 이름" value="${esc(r.name)}"><ul hidden></ul></div>
-      <select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
-      <input type="text" inputmode="numeric" data-eq="${i}" data-k="qty" aria-label="대수" value="${esc(r.qty)}">
-      <button type="button" class="x" data-do="deleq" data-i="${i}" aria-label="장비 빼기"${F.equip.length < 2 ? ' disabled' : ''}>×</button></div>`).join('')}
-      <button type="button" class="link" data-do="addeq">장비 더하기</button></div>
-    <div class="f"><label for="fText">메모 (선택)</label><textarea id="fText" data-f="text" maxlength="2000" placeholder="예: 계산대 옆에 설치, 오전 방문">${esc(F.text)}</textarea></div>`,
+    <div class="f"><span class="lb">보내는 방법</span>${seg('sendBy', SEND, F.sendBy)}</div>
+    ${F.sendBy === 'direct' ? `<div class="f"><label for="fWho">직배 담당</label><select id="fWho" data-f="assignee">${staffOpts(F.assignee)}</select><small>일정은 배정받은 사람이 업무를 열어 적어요.</small></div>` : ''}
+    <div class="f"><span class="lb">보낼 장비${F.equip.length ? ' ' + F.equip.length + '가지' : ''}</span>${F.equip.map(eqRow).join('')}
+      ${S.products.length ? `<div class="two eqf"><select data-eqf="eqCat" aria-label="장비 분류"><option value="">모든 분류</option>${S.cats.filter((c) => S.products.some((p) => p.category === c)).map((c) => `<option${c === F.eqCat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <input type="search" autocomplete="off" data-eqf="eqQ" placeholder="장비명, 모델명, 분류" aria-label="장비 찾기" value="${esc(F.eqQ)}"></div><div id="eqList" class="eql">${eqList()}</div>` : ''}
+      <button type="button" class="link" data-do="addeq">목록에 없는 장비 직접 적기</button></div>
+    <div class="f"><label for="fText">메모 (선택)</label><textarea id="fText" data-f="text" maxlength="2000" placeholder="예: 계산대 옆에 설치">${esc(F.text)}</textarea></div>`,
 };
+
+// 장비 고르기: 목록에서 체크하면 분류와 이름이 함께 들어간다
+const EQ_MAX = 40;
+function eqList() {
+  if (!F.eqQ.trim() && !F.eqCat) return '<div class="none">분류를 고르거나 이름을 적으면 장비가 나와요.</div>';
+  const l = findProducts(F.eqQ, EQ_MAX + 1, F.eqCat);
+  return l.slice(0, EQ_MAX).map((p) => `<label class="eqi"><input type="checkbox" data-pick="${esc(p.id)}"${F.equip.some((e) => e.productId === String(p.id)) ? ' checked' : ''}><span><b>${esc(nameOf(p))}</b><small>${esc([p.category, p.model, p.maker, p.cond].filter(Boolean).join(' · '))}</small></span></label>`).join('')
+    + (l.length > EQ_MAX ? '<div class="none">더 있어요. 이름을 더 적어 주세요.</div>' : '') || '<div class="none">맞는 장비가 없어요. 아래에서 직접 적을 수 있어요.</div>';
+}
+const eqRow = (r, i) => `<div class="eqr">${r.productId ? `<div class="n"><small>${esc(r.category || '기타')}</small><b>${esc(r.name)}</b></div>`
+  : `<div class="n two"><select data-eq="${i}" data-k="category" aria-label="장비 분류"><option value="">분류</option>${[...new Set([...S.cats, ...(r.category ? [r.category] : [])])].map((c) => `<option${c === r.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><input type="text" autocomplete="off" maxlength="80" data-eq="${i}" data-k="name" placeholder="장비 이름" aria-label="장비 이름" value="${esc(r.name)}"></div>`}
+  <button type="button" class="x" data-do="deleq" data-i="${i}" aria-label="장비 빼기">×</button>
+  <select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
+  <label class="q"><input type="text" inputmode="numeric" data-eq="${i}" data-k="qty" aria-label="대수" value="${esc(r.qty)}">대</label></div>`;
 
 export function drawNew() {
   const el = $('paneNew'); if (!el) return;
@@ -112,7 +128,7 @@ async function loadJobsOf(s) {
 }
 async function save() {
   if (saving) return;
-  const body = { op: 'create', rid: F.rid, kind: F.kind, store: F.store ? { id: F.store.id, name: F.store.name, address: F.store.address, bizNo: F.store.bizNo } : { name: F.name }, contactName: F.contact, contactPhone: F.phone, text: F.text, urgency: F.urgency, assignee: F.assignee, asEquip: F.asEquip, items: F.items, equip: F.equip, mode: F.mode, amount: F.amount, photos: photoKeys(F.photos), fromJobId: F.from };
+  const body = { op: 'create', rid: F.rid, kind: F.kind, store: F.store ? { id: F.store.id, name: F.store.name, address: F.store.address, bizNo: F.store.bizNo } : { name: F.name }, contactName: F.contact, contactPhone: F.phone, text: F.text, urgency: F.urgency, assignee: F.assignee, asEquip: F.asEquip, items: F.items, equip: F.equip, sendBy: F.sendBy, mode: F.mode, amount: F.amount, photos: photoKeys(F.photos), fromJobId: F.from };
   const now = JSON.stringify(body); F.sent = F.sent || now;
   saving = true; formErr = ''; drawNew();
   try {
@@ -152,7 +168,7 @@ export function jobCard(j, at) {
   const kids = th.filter((e) => e.parentId != null), show = full ? kids : kids.slice(-1);
   const pics = (e) => thumbs((e.attachments || []).filter((a) => a && a.kind === 'image' && a.key).map((a) => a.key));
   return `<article class="job${done ? ' done' : ''}"><div class="top"><span class="nm">${esc(j.storeName || '매장 확인 필요')}</span>${tags(j)}</div>
-    <div class="wh">${esc([k === 'equip' ? '장비 출고' : titleOf(j), k === 'supplies' && MODES[j.supplyMode], k === 'as' && whoOf(j) && '담당 ' + whoOf(j), roots[0] && roots[0].ts, j.createdBy].filter(Boolean).join(' · '))}</div>
+    <div class="wh">${esc([k === 'equip' ? '장비 출고' : titleOf(j), k === 'supplies' && MODES[j.supplyMode], k === 'equip' && SEND[j.sendBy], (k === 'as' || isDirect(j)) && whoOf(j) && '담당 ' + whoOf(j), planText(j) && '일정 ' + planText(j), roots[0] && roots[0].ts, j.createdBy].filter(Boolean).join(' · '))}</div>
     ${(full ? roots : roots.slice(0, 1)).map((r) => `<div class="tx">${esc(r.text || '')}</div>${full ? pics(r) : ''}`).join('') || `<div class="tx">${esc(j.asRequest || j.notes || '')}</div>`}
     ${full && j.contactPhone ? `<div class="wh">전화한 분 ${esc(j.contactName || '')} <a href="tel:${esc(String(j.contactPhone).replace(/[^\d+]/g, ''))}">${esc(j.contactPhone)}</a></div>` : ''}
     ${!full && roots.length > 1 ? `<div class="wh">요청 ${roots.length}개</div>` : ''}
@@ -163,13 +179,14 @@ function acts(j, at, on, done, k) {
   const b = (m, t) => `<button type="button" class="mini" data-act="${m}" data-id="${esc(j.id)}" data-at="${at}"${on && open.mode === m ? ' aria-pressed="true"' : ''}>${t}</button>`;
   if (done) return b('again', '다시 접수');
   return [b('note', '메모·사진'),
-    k === 'as' && b('assign', '담당 정하기'), k === 'as' && b('equip', '장비 출고'),
+    (k === 'as' || (k === 'equip' && j.sendBy !== 'parcel' && !j.shippedAt)) && b('assign', k === 'as' ? '담당 정하기' : whoOf(j) ? '직배 담당 바꾸기' : '직배 담당 정하기'),
+    isDirect(j) && !j.shippedAt && whoOf(j) === S.me.name && b('plan', j.scheduleDate ? '일정 바꾸기' : '일정 적기'), k === 'as' && b('equip', '장비 출고'),
     k === 'supplies' && needsDeposit(j) && b('deposit', '입금 확인'), k === 'supplies' && !j.regPrepAt && b('prep', '발송 준비'),
     k === 'equip' && !j.shippedAt && !j.regPrepAt && b('prep', '출고 준비'), k === 'equip' && !j.shippedAt && b('ship', '출고했어요'),
     k === 'equip' && j.shippedAt && b('ask', j.installAskedAt ? '확인 링크 다시 만들기' : '설치 확인 요청'),
     b('done', { as: '처리 완료', supplies: '발송 완료', equip: '확인 없이 끝내기' }[k]), on && b('close', '접기')].filter(Boolean).join('');
 }
-const SAVE = { note: '메모 저장', assign: '담당 저장', deposit: '입금 확인했어요', prep: '준비로 바꾸기', ship: '출고로 저장', ask: '확인 링크 만들기', done: '완료로 저장' };
+const SAVE = { note: '메모 저장', assign: '담당 저장', plan: '일정 저장', deposit: '입금 확인했어요', prep: '준비로 바꾸기', ship: '출고로 저장', ask: '확인 링크 만들기', done: '완료로 저장' };
 function actForm(j, k, th, roots) {
   const d = open.d, m = open.mode, ors = roots.filter((r) => !rootDone(th, r.threadId)), busy = open.busy || d.photos.some((p) => p.busy);
   const area = (ph) => `<div class="f"><textarea data-d="text" maxlength="2000" aria-label="${esc(ph)}" placeholder="${esc(ph)}">${esc(d.text || '')}</textarea></div>`;
@@ -183,7 +200,8 @@ function actForm(j, k, th, roots) {
   if (m === 'assign') h += `<div class="f"><select data-d="assignee" aria-label="담당">${staffOpts(d.assignee)}</select></div>`;
   if (m === 'deposit') h += '<div class="f">입금된 것을 확인했나요?</div>';
   if (m === 'prep') h += area('메모 (선택)');
-  if (m === 'ship') h += s('how', same(EQUIP_HOW)) + `<div class="f">${date}</div>` + area('메모 (선택). 예: 송장 번호') + pics;
+  if (m === 'plan') h += `<div class="f two"><input type="date" data-d="date" aria-label="직배 날짜" min="${kstDay(Date.now())}" value="${esc(d.date)}"><input type="time" data-d="time" aria-label="직배 시각 (선택)" value="${esc(d.time)}"></div>` + area('메모 (선택). 예: 도착 30분 전에 전화');
+  if (m === 'ship') h += s('sendBy', SEND) + `<div class="f">${date}</div>` + area('메모 (선택). 예: 송장 번호') + pics;
   if (m === 'ask') h += '<div class="f">매장 사장님이나 점장님이 누를 확인 링크를 만들어요. 로그인 없이 열리고 14일 동안 쓸 수 있어요.</div>' + (j.installAskedAt ? '<div class="warn">새로 만들면 앞에 보낸 링크는 못 쓰게 돼요.</div>' : '');
   if (m === 'done' && k === 'as') h += s('how', same(AS_HOW)) + area('한 일. 예: 프린터 케이블을 다시 꽂아 정상 출력') + pics;
   if (m === 'done' && k === 'equip') h += '<div class="warn">매장이 설치 확인을 누르면 저절로 완료돼요. 확인을 받을 수 없을 때만 까닭을 적고 끝내 주세요.</div>' + area('예: 전화로 설치 확인함');
@@ -249,8 +267,8 @@ document.addEventListener('click', (e) => {
     if (act === 'close') open = null;
     else if (act === 'equip') { closeJob(); startNew(fromJob(j, 'equip')); return; } else if (act === 'again') {
       closeJob(); const k = kindOf(j);
-      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { equip: j.equipment.map((x) => ({ name: x.name || '', condition: x.condition || '', productId: x.productId || '', qty: String(x.qty || 1) })) } : {}) }); return;
-    } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), how: '', shipBy: '', date: kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', photos: [] } };
+      startNew({ ...fromJob(j, k), ...(k === 'supplies' && ITEM_BY[j.type] ? { items: [{ type: j.type, qty: comma(parseInt(j.supplyQty, 10) || ''), etcName: j.supplyEtcName || '' }], mode: MODES[j.supplyMode] ? j.supplyMode : '' } : {}), ...(k === 'equip' && (j.equipment || []).length ? { sendBy: SEND[j.sendBy] ? j.sendBy : '', equip: j.equipment.map((x) => ({ category: x.category || '', name: x.name || '', model: x.model || '', condition: x.condition || '', productId: x.productId || '', qty: String(x.qty || 1) })) } : {}) }); return;
+    } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), how: '', shipBy: '', sendBy: SEND[j.sendBy] ? j.sendBy : '', time: j.scheduleTime || '', date: act === 'plan' ? j.scheduleDate || '' : kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', photos: [] } };
     drawAll(); return;
   }
   if (go === 'save') save(); else if (go === 'act') doAct();
@@ -259,7 +277,7 @@ document.addEventListener('click', (e) => {
   else if (go === 'unfind') { find = { store: null, jobs: null, err: '' }; drawFind(); loadFind(); $('paneFind').querySelector('input').focus(); }
   else if (go === 'additem') { if (F.items.length < 10) F.items.push({ type: ITEMS[0].type, qty: '', etcName: '' }); drawNew(); }
   else if (go === 'delitem') { F.items.splice(i, 1); drawNew(); }
-  else if (go === 'addeq') { if (F.equip.length < 20) F.equip.push({ name: '', condition: '', qty: '1' }); drawNew(); }
+  else if (go === 'addeq') { if (F.equip.length < 20) F.equip.push({ category: F.eqCat, name: F.eqQ.trim().slice(0, 80), condition: '', qty: '1' }); drawNew(); }
   else if (go === 'deleq') { F.equip.splice(i, 1); drawNew(); }
   else if (go === 'copy') copy(b, saved.jobs.map(lineText).join('\n\n'));
   else if (go === 'copyask') copy(b, askText(cache.get(open.id)));
@@ -272,11 +290,12 @@ document.addEventListener('input', (e) => {
   const pw = (box) => { const w = box && box.querySelector('[data-pw]'); if (w) w.hidden = !looksSecret(t.value); };
   if (f) { F[f] = t.value; if (f === 'text') pw($('paneNew')); }
   if (item !== undefined) { F.items[item][k] = t.value; if (k === 'type') drawNew(); }
-  if (eq !== undefined) { F.equip[eq][k] = t.value; if (k === 'name') F.equip[eq].productId = ''; }
-  if (k === 'name' || f === 'asEquip') suggest(t);
+  if (eq !== undefined) F.equip[eq][k] = t.value;
+  if (t.dataset.eqf) { F[t.dataset.eqf] = t.value; $('eqList').innerHTML = eqList(); }
+  if (f === 'asEquip') suggest(t);
   if (d && open) { open.d[d] = t.value; if (d === 'text') pw(t.closest('.form')); if (d === 'to' && $('askSms')) $('askSms').href = $('askSms').getAttribute('href').replace(/^sms:[\d+]*/, 'sms:' + t.value.replace(/[^\d+]/g, '')); }
 });
-// 장비 이름을 적으면 상품 목록에서 골라 넣을 수 있다. 목록에 없으면 적은 그대로 둔다
+// A/S 의 장비 칸: 적으면 상품 목록에서 골라 넣을 수 있다. 목록에 없으면 적은 그대로 둔다
 const nameOf = (p) => [p.name, p.spec].filter(Boolean).join(' ').slice(0, 80);
 function suggest(t) {
   const ul = t.nextElementSibling, l = findProducts(t.value); if (!ul) return;
@@ -287,11 +306,16 @@ document.addEventListener('focusout', (e) => { const u = e.target.nextElementSib
 document.addEventListener('mousedown', (e) => { if (e.target.closest('[data-pid]')) e.preventDefault(); });
 document.addEventListener('click', (e) => {
   const li = e.target.closest('[data-pid]'), p = li && S.products.find((x) => String(x.id) === li.dataset.pid); if (!p) return;
-  const t = li.closest('.ac').querySelector('input'), i = t.dataset.eq;
-  if (i !== undefined) Object.assign(F.equip[i], { name: nameOf(p), productId: String(p.id), condition: { 신품: 'new', 중고: 'used' }[p.cond] || F.equip[i].condition }); else F.asEquip = p.name.slice(0, 60);
-  drawNew();
+  F.asEquip = p.name.slice(0, 60); drawNew();
 });
 document.addEventListener('change', (e) => {
+  const pick = e.target.dataset.pick;
+  if (pick) {
+    const p = S.products.find((x) => String(x.id) === pick), i = F.equip.findIndex((x) => x.productId === pick), top = $('eqList').scrollTop;
+    if (i >= 0) F.equip.splice(i, 1);
+    else if (p && F.equip.length < 20) F.equip.push({ category: p.category, name: nameOf(p), model: p.model || '', productId: pick, condition: { 신품: 'new', 중고: 'used' }[p.cond] || '', qty: '1' });
+    formErr = ''; drawNew(); $('eqList').scrollTop = top; return;
+  }
   const n = e.target.dataset.ph; if (n !== 'new' && n !== 'act') return;
   addPhotos(e.target.files, listOf(n), drawAll); e.target.value = '';
 });

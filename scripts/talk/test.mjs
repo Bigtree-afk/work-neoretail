@@ -194,14 +194,14 @@ await t('기존 work 화면에서 등록한 업무도 방에 한 줄만 보임 (
   await Promise.all(Array.from({ length: 5 }, () => get(env, '?after=0'))); const s = await get(env, '?after=0'); assert.deepEqual(s.msgs.map((m) => [m.author, m.text, m.room]), [['오솔길', '새 업무', 'as']]);
   await send(env, AS()); assert.equal((await get(env, '?after=0')).msgs.length, 2);
 });
-const EQ = (o) => ({ op: 'create', rid: rid(), kind: 'equip', store: S, equip: [{ name: '포스', condition: 'used', qty: '2' }, { name: '영수증 프린터', condition: 'new', qty: 1 }], text: '계산대 옆', ...o });
+const EQ = (o) => ({ op: 'create', rid: rid(), kind: 'equip', store: S, equip: [{ name: '포스', condition: 'used', qty: '2' }, { name: '영수증 프린터', condition: 'new', qty: 1 }], text: '계산대 옆', sendBy: 'direct', ...o });
 const ok = async (env, t, b, o = {}) => { const r = await okPost({ env, waitUntil, request: new Request('https://t.invalid/api/install-ok' + (o.photo ? '?t=' + t : ''), { method: 'POST', headers: { 'content-type': o.photo ? 'image/jpeg' : 'application/json' }, body: o.photo || JSON.stringify({ t, ...b }) }) }); return { s: r.status, ...(await r.json()) }; };
-const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), shipped = async (env) => { const j = (await send(env, EQ())).jobs[0]; assert.equal((await send(env, act(j, 'ship', { how: '방문 설치', date: C.kstDay(Date.now()) }))).job.shipHow, '방문 설치'); return j; };
+const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), shipped = async (env) => { const j = (await send(env, EQ())).jobs[0]; assert.equal((await send(env, act(j, 'ship', { sendBy: 'direct', date: C.kstDay(Date.now()) }))).job.shipHow, '직배'); return j; };
 await t('장비 출고 → 설치 확인 요청 → 매장이 누르면 언제 누가 확인했는지 남고 완료', async () => {
   const env = mk(), j0 = (await send(env, EQ())).jobs[0]; assert.equal((await send(env, { op: 'confirm', rid: rid(), jobId: j0.id })).error, 'need_ship');
   const j = await shipped(env), c = await send(env, { op: 'confirm', rid: rid(), jobId: j.id }), tk = c.url.split('#')[1]; assert.equal(C.stageOf(c.job), '설치 확인 대기'); assert.match(tk, /^[0-9a-f]{40}$/);
   assert.ok(!JSON.stringify(env.JOBS_DB.raw.prepare('SELECT * FROM talk_confirms').all()).includes(tk));   // 링크 번호는 저장하지 않음
-  const v = await ok(env, tk, { op: 'open' }); assert.deepEqual(v, { s: 200, ok: true, store: '노을마트', items: '중고 포스 2대, 신품 영수증 프린터 1대', shipDate: C.kstDay(Date.now()), how: '방문 설치', staff: '한바다', roles: ['사장', '점장', '직원'] });
+  const v = await ok(env, tk, { op: 'open' }); assert.deepEqual(v, { s: 200, ok: true, store: '노을마트', items: '중고 포스 2대, 신품 영수증 프린터 1대', shipDate: C.kstDay(Date.now()), how: '직배', staff: '한바다', roles: ['사장', '점장', '직원'] });
   assert.equal((await ok(env, tk, { op: 'ok', role: '점장' })).error, 'need_name'); assert.equal((await ok(env, tk, { op: 'ok', name: '김하늘' })).error, 'need_role');
   const ph = await ok(env, tk, {}, { photo: JPG }); assert.ok(C.isPhotoKey(ph.key)); assert.equal((await ok(env, tk, {}, { photo: new Uint8Array([1, 2, 3]) })).error, 'not_photo');
   const tr = await ok(env, tk, { op: 'trouble', name: '김하늘', role: '점장', text: '프린터가 안 켜져요' }); assert.equal(tr.sent, true); assert.equal(C.isDone(JSON.parse(rowOf(env, j.id).data)), false);
@@ -218,6 +218,22 @@ await t('설치 확인 링크: 새로 만들면 앞 링크는 못 쓰고, 기간
 await t('직원은 매장 확인을 대신 누를 수 없고, 확인 없이 끝낼 때는 까닭을 적음', async () => {
   const env = mk(), j = await shipped(env); for (const a of ['installed', 'trouble', 'ask']) assert.equal((await send(env, act(j, a, { text: 'x' }))).s, 400);
   assert.equal((await send(env, act(j, 'done'))).error, 'need_text'); assert.equal((await send(env, act(j, 'done', { text: '전화로 확인' }))).job.thread.at(-1).text, '매장 확인 없이 완료 · 전화로 확인');
+});
+await t('장비 출고: 택배와 직배를 나누고, 직배 일정은 배정받은 사람만 적음', async () => {
+  const env = mk(), day = C.kstDay(Date.now() + 2 * 864e5);
+  assert.equal((await send(env, EQ({ sendBy: '' }))).error, 'need_how'); assert.equal((await send(env, EQ({ equip: [] }))).error, 'need_item');
+  const p = (await send(env, EQ({ sendBy: 'parcel', assignee: '오솔길' }))).jobs[0]; assert.equal(C.whoOf(p), ''); assert.ok(!C.missingOf(p).length); assert.match(p.thread[0].text, /^\[장비 출고 · 택배 발송\]/);
+  for (const a of ['assign', 'plan']) assert.equal((await send(env, act(p, a, { assignee: '한바다', date: day }))).s, 400);
+  const j = (await send(env, EQ({ equip: [{ category: '프린터', name: '영수증 프린터', model: 'M-1', productId: 'ec-1', qty: '1' }] }))).jobs[0];
+  assert.deepEqual(j.equipment[0], { category: '프린터', name: '영수증 프린터', model: 'M-1', condition: '', productId: 'ec-1', qty: 1 }); assert.match(j.thread[0].text, /프린터 영수증 프린터 1대/); assert.deepEqual(C.missingOf(j), ['담당 미정']);
+  assert.equal((await send(env, act(j, 'plan', { date: day }))).error, 'need_assignee');
+  const a = (await send(env, act(j, 'assign', { assignee: '오솔길' }))).job; assert.deepEqual([C.whoOf(a), C.stageOf(a), C.missingOf(a)[0]], ['오솔길', '담당 정함', '일정 미정']);
+  assert.equal((await send(env, act(j, 'plan', { date: day }))).error, 'not_yours');   // 한바다는 담당이 아님
+  const mine = (o) => send(env, act(j, 'plan', o), 'b@example.com');
+  assert.equal((await mine({ date: C.kstDay(Date.now() - 864e5) })).error, 'past_date'); assert.equal((await mine({ date: day, time: '25:00' })).error, 'need_time'); assert.equal((await mine({})).error, 'need_date');
+  const q = (await mine({ date: day, time: '14:00' })).job; assert.deepEqual([q.scheduleDate, q.scheduleTime, C.stageOf(q), C.missingOf(q).length], [day, '14:00', '일정 잡힘', 0]); assert.match(C.planText(q), / 14:00$/);
+  const r = (await send(env, act(j, 'assign', { assignee: '한바다' }))).job; assert.deepEqual([r.scheduleDate, C.missingOf(r)[0]], ['', '일정 미정']);   // 담당이 바뀌면 일정을 다시 적는다
+  const x = (await send(env, act(j, 'ship', { sendBy: 'parcel', date: C.kstDay(Date.now()) }))).job; assert.deepEqual([x.sendBy, x.shipHow], ['parcel', '택배']);
 });
 await t('사진: JPEG 만, DB 에는 이름만, 남의 주소는 넣을 수 없음', async () => {
   const env = mk(), up = async (b, email = 'a@example.com', e = env) => { const r = await photoPost({ env: e, data: email ? { nsUser: { email } } : {}, request: new Request('https://t.invalid/', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b }) }); return { s: r.status, ...(await r.json()) }; };

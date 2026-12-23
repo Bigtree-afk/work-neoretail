@@ -25,7 +25,9 @@ export const MODES = { support: '지원', prepaid: '선불', postpaid: '후불' 
 export const URGENCY = { now: '장사를 못 하고 있음', today: '오늘 안에', later: '천천히' };
 export const AS_HOW = ['전화', '원격', '방문', '택배'];
 export const SHIP_HOW = ['택배', '직접 전달'];
-export const EQUIP_HOW = ['방문 설치', '택배'];
+/** 장비를 보내는 방법. 직배는 담당을 정하고, 배정받은 사람이 일정을 적는다 */
+export const SEND = { parcel: '택배 발송', direct: '직배' };
+export const EQUIP_HOW = { parcel: '택배', direct: '직배' };
 export const COND = { new: '신품', used: '중고' };
 export const ROLES = ['사장', '점장', '직원'];
 
@@ -147,7 +149,7 @@ export function stageOf(j) {
   if (isDone(j)) return '완료';
   const kids = normThread(j).filter((e) => e.parentId != null);
   if (kindOf(j) === 'supplies') return j.regPrepAt ? '발송 준비' : '요청';
-  if (kindOf(j) === 'equip') return j.installAskedAt ? '설치 확인 대기' : j.shippedAt ? '출고함' : j.regPrepAt ? '출고 준비' : '요청';
+  if (kindOf(j) === 'equip') return j.installAskedAt ? '설치 확인 대기' : j.shippedAt ? '출고함' : j.regPrepAt ? '출고 준비' : isDirect(j) && j.scheduleDate ? '일정 잡힘' : isDirect(j) && whoOf(j) ? '담당 정함' : '요청';
   if (kids.some((k) => k.status === '진행' && !k.regStep)) return '처리 중';
   return whoOf(j) ? '담당 정함' : '접수';
 }
@@ -155,6 +157,9 @@ export function whoOf(j) {
   const th = normThread(j), open = rootsOf(th).filter((r) => !rootDone(th, r.threadId));
   return (open.length ? open : rootsOf(th)).map((r) => r.assignee).find(Boolean) || j.engineer || j.assignee || '';
 }
+export const isDirect = (j) => kindOf(j) === 'equip' && j.sendBy === 'direct';
+/** 직배 일정 '12/26 14:00' (없으면 빈 글) */
+export const planText = (j) => (isDirect(j) && isDay(String(j.scheduleDate || '')) ? mdLabel(j.scheduleDate) + (j.scheduleTime ? ' ' + j.scheduleTime : '') : '');
 export const needsDeposit = (j) => kindOf(j) === 'supplies' && j.supplyMode === 'prepaid' && !j.depositConfirmedAt && !j.arPaid;
 const qtyNum = (v) => parseInt(String(v == null ? '' : v).replace(/,/g, ''), 10) || 0;   // 모바일 등록은 "1 박스" 처럼 저장됨
 
@@ -164,6 +169,7 @@ export function missingOf(j) {
   const m = [];
   if (!j.storeId) m.push('매장 확인');
   if (kindOf(j) === 'as') { if (!whoOf(j)) m.push('담당 미정'); if (j.regVia && !j.asUrgency) m.push('급한 정도'); } else if (kindOf(j) === 'equip') {
+    if (isDirect(j) && !j.shippedAt) { if (!whoOf(j)) m.push('담당 미정'); else if (!j.scheduleDate) m.push('일정 미정'); }
     if (j.shippedAt && !j.installAskedAt) m.push('설치 확인 요청 전');
   } else {
     if (!qtyNum(j.supplyQty)) m.push('수량 확인');
@@ -209,7 +215,8 @@ export const threadIdOf = (rid, i) => 'TR-talk-' + rid + (i ? '-' + i : '');
 
 /**
  * 등록 내용 → 저장할 작업들 (용지·라벨은 품목 하나가 작업 하나)
- * @param p   { rid, kind, store:{id,name,address,bizNo}, contactName, contactPhone, text, urgency, assignee, items:[{type,qty,etcName}], mode, amount, fromJobId }
+ * @param p   { rid, kind, store:{id,name,address,bizNo}, contactName, contactPhone, text, urgency, assignee, items:[{type,qty,etcName}], mode, amount, fromJobId,
+ *              sendBy:'parcel'|'direct', equip:[{category,name,model,condition,qty,productId}] }
  * @param who 저장하는 직원 이름 (서버가 로그인 계정에서 정한다)
  */
 export function buildJobs(p, who, now) {
@@ -244,11 +251,14 @@ export function buildJobs(p, who, now) {
   }
 
   if (p.kind === 'equip') {
-    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ name: str(e && e.name, 80), condition: COND[e && e.condition] ? e.condition : '', ...(e && e.productId ? { productId: str(e.productId, 80) } : {}), qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
-    if (!equipment.length) fail('need_item', '보낼 장비를 적어 주세요');
+    const equipment = (Array.isArray(p.equip) ? p.equip : []).map((e) => ({ category: str(e && e.category, 40), name: str(e && e.name, 80), ...(e && e.model ? { model: str(e.model, 60) } : {}), condition: COND[e && e.condition] ? e.condition : '', ...(e && e.productId ? { productId: str(e.productId, 80) } : {}), qty: Math.min(qtyNum(e && e.qty) || 1, 999) })).filter((e) => e.name).slice(0, 20);
+    if (!equipment.length) fail('need_item', '보낼 장비를 골라 주세요');
+    if (!SEND[p.sendBy]) fail('need_how', '택배 발송인지 직배인지 골라 주세요');
+    const assignee = p.sendBy === 'direct' ? str(p.assignee, 40) : '';
     return [{
       ...base(0), type: '장비출고', category: 'supplies', lineCategory: 'equip_out', address: str(st.address, 200), shipDate: '',
-      equipment, notes: text, status: '요청접수', thread: [root(0, '[장비 출고] ' + equipment.map(equipLine).join(', ') + (text ? '\n' + text : ''))],
+      sendBy: p.sendBy, equipment, notes: text, status: '요청접수',
+      thread: [root(0, '[장비 출고 · ' + SEND[p.sendBy] + '] ' + equipment.map((e) => (e.category ? e.category + ' ' : '') + equipLine(e)).join(', ') + (text ? '\n' + text : ''), assignee ? { assignee } : null)],
     }];
   }
 
@@ -273,7 +283,7 @@ export function buildJobs(p, who, now) {
 // ── 이어 처리 ─────────────────────────────────────────────────────────
 /**
  * 작업에 처리 기록 하나를 붙인 새 작업을 돌려준다 (원본은 그대로).
- * @param p { rid, action:'note'|'assign'|'deposit'|'prep'|'ship'|'ask'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date? }
+ * @param p { rid, action:'note'|'assign'|'plan'|'deposit'|'prep'|'ship'|'ask'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date?, time? }
  *   'installed' | 'trouble' 는 매장이 설치 확인 화면에서 누른 것. 서버만 보낸다 (직원 요청은 받지 않음)
  * @return  { job, changed }  이미 반영된 요청이면 changed:false
  */
@@ -300,10 +310,25 @@ export function applyAction(job, p, who, now) {
   if (p.action === 'note') {
     if (!text && !photos.length) fail('need_text', '내용을 적거나 사진을 올려 주세요');
     add('진행', text || '사진 ' + photos.length + '장');
-  } else if (p.action === 'assign' && kind === 'as') {
+  } else if (p.action === 'assign' && (kind === 'as' || (kind === 'equip' && job.sendBy !== 'parcel'))) {
+    if (job.shippedAt) fail('already_shipped', '이미 출고한 장비예요', 409);
     const a = str(p.assignee, 40); if (!a) fail('need_assignee', '담당을 골라 주세요');
     const i = thread.indexOf(root); root = thread[i] = { ...root, assignee: a };
-    add('진행', '담당 ' + a, { regStep: 'assign' });
+    if (kind === 'equip') {
+      next.sendBy = 'direct';
+      if (a !== whoOf(job)) { next.scheduleDate = ''; next.scheduleTime = ''; }   // 일정은 새 담당이 다시 적는다
+    }
+    add('진행', (kind === 'equip' ? '직배 담당 ' : '담당 ') + a, { regStep: 'assign' });
+  } else if (p.action === 'plan' && isDirect(job)) {
+    const mine = whoOf(job), d = str(p.date, 10), tm = str(p.time, 5);
+    if (!mine) fail('need_assignee', '직배 담당을 먼저 정해 주세요', 409);
+    if (mine !== who) fail('not_yours', '배정받은 ' + mine + ' 님이 일정을 적을 수 있어요', 403);
+    if (job.shippedAt) fail('already_shipped', '이미 출고한 장비예요', 409);
+    if (!isDay(d)) fail('need_date', '날짜를 골라 주세요');
+    if (d < today) fail('past_date', '지난 날짜로는 일정을 잡을 수 없어요');
+    if (tm && !/^([01]\d|2[0-3]):[0-5]\d$/.test(tm)) fail('need_time', '시각을 다시 골라 주세요');
+    Object.assign(next, { scheduleDate: d, scheduleTime: tm });   // scheduleDate 는 work 달력도 읽는 칸
+    add('진행', '직배 일정 ' + mdLabel(d) + (tm ? ' ' + tm : '') + (text ? ' · ' + text : ''), { regStep: 'plan' });
   } else if (p.action === 'deposit' && kind === 'supplies') {
     if (!needsDeposit(job)) fail('no_deposit', '입금 확인이 필요 없는 업무예요', 409);
     Object.assign(next, { depositConfirmedAt: new Date(now).toISOString(), depositConfirmedBy: who });
@@ -314,9 +339,9 @@ export function applyAction(job, p, who, now) {
   } else if (p.action === 'ship' && kind === 'equip') {
     const d = str(p.date, 10); if (!isDay(d)) fail('need_date', '날짜를 골라 주세요');
     if (d > today) fail('future_date', '아직 오지 않은 날짜로는 출고할 수 없어요');
-    if (!EQUIP_HOW.includes(p.how)) fail('need_how', '방문 설치인지 택배인지 골라 주세요');
-    Object.assign(next, { shippedAt: new Date(now).toISOString(), shipDate: d, shipHow: p.how });
-    add('진행', mdLabel(d) + ' 출고 · ' + p.how + (text ? ' · ' + text : ''), { regStep: 'ship' });
+    if (!Object.hasOwn(EQUIP_HOW, p.sendBy)) fail('need_how', '택배인지 직배인지 골라 주세요');
+    Object.assign(next, { shippedAt: new Date(now).toISOString(), shipDate: d, sendBy: p.sendBy, shipHow: EQUIP_HOW[p.sendBy] });
+    add('진행', mdLabel(d) + ' 출고 · ' + EQUIP_HOW[p.sendBy] + (text ? ' · ' + text : ''), { regStep: 'ship' });
   } else if (p.action === 'ask' && kind === 'equip') {
     if (!job.shippedAt) fail('need_ship', '출고를 먼저 적어 주세요', 409);
     Object.assign(next, { installAskedAt: new Date(now).toISOString(), installAskedBy: who });

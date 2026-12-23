@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 const out = process.argv[2];
 if (!out) throw new Error('나갈 폴더를 적어 주세요');
 const FILES = ['talk', 'ok', 'auth-guard.js', 'functions/_shared', 'functions/api/_middleware.js', 'functions/api/auth.js', 'functions/api/auth',
-  'functions/api/talk.js', 'functions/api/talk', 'functions/api/stores.js', 'functions/api/file.js', 'functions/api/install-ok.js', 'functions/api/whitelist.js'];
+  'functions/api/talk.js', 'functions/api/talk', 'functions/api/stores.js', 'functions/api/file.js', 'functions/api/products.js', 'functions/api/install-ok.js', 'functions/api/whitelist.js'];
 for (const f of FILES) { mkdirSync(dirname(join(out, f)), { recursive: true }); cpSync(f, join(out, f), { recursive: true }); }
 cpSync('scripts/talk/test-site/wrangler.toml', join(out, 'wrangler.toml'));
 

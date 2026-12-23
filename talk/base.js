@@ -7,7 +7,7 @@
  */
 import { photoUrl, searchStores } from './job-rules.js';
 
-export const S = { me: null, staff: [], products: [], stores: null, storesErr: '', onLogin: null, onStores: null };
+export const S = { me: null, staff: [], products: [], cats: [], onProducts: null, stores: null, storesErr: '', onLogin: null, onStores: null };
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const rid = () => Date.now().toString(36) + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => (b % 36).toString(36)).join('');
@@ -58,14 +58,16 @@ export async function loadStores() {
 export async function loadProducts() {
   try {
     const res = await fetch('/api/products', { credentials: 'same-origin' }); if (!res.ok) return;
-    const d = await res.json(), eq = new Set((d.categories || []).filter((c) => c.equipment).map((c) => c.name));
+    const d = await res.json(); S.cats = (d.categories || []).filter((c) => c.equipment).map((c) => c.name); const eq = new Set(S.cats);
     S.products = (d.items || []).filter((p) => p && p.name && !p.hidden && eq.has(p.category));
+    if (S.onProducts) S.onProducts();
   } catch (_) { /* 직접 적는다 */ }
 }
-export function findProducts(q, limit = 8) {
-  const ks = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!ks.length) return [];
-  const flat = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
-  return S.products.map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (n.startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
+/** 분류·장비명·모델명·제조사를 띄어 써서 찾는다. cat 을 주면 그 분류 안에서만 */
+export function findProducts(q, limit = 8, cat = '') {
+  const flat = (s) => String(s || '').toLowerCase().replace(/[\s\-_]+/g, '');
+  const ks = String(q || '').split(/\s+/).map(flat).filter(Boolean); if (!ks.length && !cat) return [];
+  return S.products.filter((p) => !cat || p.category === cat).map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (!ks.length ? 1 : n.startsWith(ks[0]) || flat(p.model).startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
     .filter((x) => x.s).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name, 'ko')).slice(0, limit).map((x) => x.p);
 }
 export const forget = async () => { S.stores = null; try { await caches.delete('nstalk-stores'); } catch (_) {} };
