@@ -37,23 +37,18 @@ async function unreadOf(db, email) {
 
 /**
  * 기존 work 화면·LINE 에서 들어온 새 업무도 방에 한 줄로 보인다.
- * jobs 표의 줄 번호가 어디까지 왔는지 기억해 두고 그 뒤만 본다. 여러 명이 동시에 불러도 rid 가 같아 한 줄만 들어간다.
+ * 새 업무 번호는 DB 가 talk_new 에 쌓아 둔다. 여러 명이 동시에 불러도 rid 가 같아 한 줄만 들어간다.
  */
 async function bridge(ctx, me) {
   const db = ctx.env.JOBS_DB;
-  const r = await db.prepare(`SELECT (SELECT v FROM talk_state WHERE k = 'bridge') AS seen, (SELECT max(rowid) FROM jobs) AS top`).first();
-  const top = Number(r.top) || 0;
-  const mark = (v) => db.prepare(`INSERT INTO talk_state (k, v) VALUES ('bridge', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(talk_state.v AS INTEGER) < CAST(excluded.v AS INTEGER)`).bind(String(v));
-  if (r.seen == null) { await mark(top).run(); return; }        // 처음 켤 때 지난 업무가 쏟아지지 않게
-  const seen = Number(r.seen) || 0;
-  if (top <= seen) return;
-  const rows = (await db.prepare(`SELECT rowid AS n, data FROM jobs WHERE rowid > ?1 ORDER BY rowid LIMIT 30`).bind(seen).all()).results || [];
+  const rows = (await db.prepare(`SELECT q.n, j.data FROM talk_new q LEFT JOIN jobs j ON j.id = q.job_id ORDER BY q.n LIMIT 30`).all()).results || [];
+  if (!rows.length) return;
   const add = rows.map((x) => parse(x.data)).filter((j) => j && j.id && j.regVia !== 'talk' && kindOf(j));
   const stm = add.map((j) => {
     const root = (Array.isArray(j.thread) ? j.thread : []).find((e) => e && e.text);
     return msgStmt(db, { rid: 'work-' + j.id, room: kindOf(j), kind: 'job', email: '', author: j.createdBy || (root && root.author) || 'work', text: maskSecrets(String((root && root.text) || j.asRequest || j.notes || titleOf(j)).slice(0, 2000)), jobId: j.id, at: Date.now() });
   });
-  const res = await db.batch([...stm, mark(rows.length ? rows[rows.length - 1].n : top)]);
+  const res = await db.batch([...stm, db.prepare(`DELETE FROM talk_new WHERE n <= ?1`).bind(rows[rows.length - 1].n)]);
   add.forEach((j, i) => {
     // LINE 에서 온 업무는 LINE 알림이 이미 갔으므로 휴대폰 알림은 보내지 않는다
     if ((res[i].results || []).length && !j.lineRaw) ctx.waitUntil(notify(ctx.env, me.mode, { room: kindOf(j), from: '', title: (j.storeName || '매장 확인 필요') + ' · ' + ROOMS[kindOf(j)], body: titleOf(j), tag: 'job-' + j.id, url: roomUrl('', j.id) }));

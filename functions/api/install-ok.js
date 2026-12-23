@@ -57,7 +57,7 @@ export async function onRequestPost(ctx) {
     // 요청 번호를 링크에서 만든다 → 두 번 눌러도 확인 기록은 하나. 문제 알림은 내용이 다르면 따로 남는다
     const rid = (ok ? 'ok' : 'no') + (await sha(hash + (ok ? '' : said))).slice(0, 30);
     const r = await actOnJob(db, { rid, jobId: job.id, action: ok ? 'installed' : 'trouble', text, photos: p.photos }, who, 'store:' + job.id,
-      (j, d) => (ok ? [db.prepare(`UPDATE talk_confirms SET done_at = ?2, done_by = ?3 WHERE hash = ?1 AND EXISTS (SELECT 1 FROM jobs WHERE id = ?4 AND data = ?5)`).bind(hash, now, who, job.id, d)] : []));
+      (j, d) => (ok ? [db.prepare(`UPDATE talk_confirms SET done_at = ?2, done_by = ?3, done_req = ?6 WHERE hash = ?1 AND EXISTS (SELECT 1 FROM jobs WHERE id = ?4 AND data = ?5)`).bind(hash, now, who, job.id, d, JSON.stringify({ rid, text, photos: p.photos }))] : []));
     if (!r.dup) ctx.waitUntil(notify(env, mode, { room: r.room, from: '', title: job.storeName + (ok ? ' · 설치 확인 완료' : ' · 설치 문제'), body: r.text, tag: 'job-' + job.id, url: '/talk/#job-' + job.id, must: [c.asked_email] }));
     return json(ok ? view({ doneAt: kstStamp(now), doneBy: who }) : view({ sent: true }));
   } catch (e) { return failed(e); }

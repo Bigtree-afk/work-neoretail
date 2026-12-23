@@ -26,13 +26,17 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS talk_reads (email TEXT NOT NULL, room TEXT NOT NULL, last_id INTEGER NOT NULL, PRIMARY KEY (email, room))`,
   `CREATE TABLE IF NOT EXISTS talk_push (endpoint TEXT PRIMARY KEY, email TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS talk_mute (email TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (email, room))`,
-  // 서버가 스스로 만드는 값: 알림 열쇠, 기존 화면에서 들어온 업무를 어디까지 옮겼는지
+  // 서버가 스스로 만드는 값: 알림 열쇠
   `CREATE TABLE IF NOT EXISTS talk_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  // 새로 들어온 업무 번호를 온 순서대로 쌓는다 → 방에 한 줄로 옮기고 지운다 (talk.js bridge).
+  // jobs 의 줄 번호는 맨 끝 업무를 지우면 다시 쓰이므로, 줄 번호로 "그 뒤에 온 것"을 찾으면 빠뜨린다
+  `CREATE TABLE IF NOT EXISTS talk_new (n INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS talk_jobs_ai AFTER INSERT ON jobs BEGIN INSERT INTO talk_new (job_id) VALUES (new.id); END`,
   // 휴대폰 연결 번호, 설치 확인 링크 — 번호와 링크 그대로는 저장하지 않고 SHA-256 만 남긴다
   `CREATE TABLE IF NOT EXISTS talk_pair (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS talk_tries (at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS talk_tries (at INTEGER NOT NULL, who TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS talk_confirms (hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, asked_by TEXT NOT NULL, asked_email TEXT NOT NULL, created_at INTEGER NOT NULL,
-     expires INTEGER NOT NULL, photos INTEGER NOT NULL DEFAULT 0, done_at INTEGER, done_by TEXT)`,
+     expires INTEGER NOT NULL, photos INTEGER NOT NULL DEFAULT 0, done_at INTEGER, done_by TEXT, done_req TEXT)`,
 ];
 const ready = new WeakSet();
 export async function ensure(db) {
@@ -105,8 +109,9 @@ const RETRY = 6;
  * 작업 하나에 기록을 붙이고 대화 글을 함께 저장한다.
  * version 이 그대로일 때만 고치고, 그사이 바뀌었으면 다시 읽어 붙인다. 업무와 글은 한 묶음이라 하나만 남지 않는다.
  * @param extra (job) => D1 문장들. 같은 묶음에 넣는다
+ * @param at 기록에 적을 시각. 사라진 기록을 되살릴 때만 넣는다 (없으면 지금)
  */
-export async function actOnJob(db, p, who, email, extra) {
+export async function actOnJob(db, p, who, email, extra, at) {
   const id = String(p.jobId || '').slice(0, 120);
   if (!id || !isRid(p.rid)) throw new RegError('bad_request', '업무를 다시 골라 주세요');
   for (let i = 0; i < RETRY; i++) {
@@ -118,7 +123,7 @@ export async function actOnJob(db, p, who, email, extra) {
     const cur = (row.results || [])[0], job = cur && parse(cur.data);
     if (!job) throw new RegError('deleted', '삭제된 업무예요', 410);
     if ((dead.results || []).length) throw new RegError('deleted', '삭제된 기록이에요', 410);
-    const now = Date.now(), r = applyAction(job, p, who, now);
+    const now = Date.now(), r = applyAction(job, p, who, at || now);
     if (!r.changed) return { job, dup: true };
     // 저장된 시각보다 항상 뒤로 → 직원 PC 시계가 조금 빨라도 이 기록이 옛 것으로 밀리지 않는다
     r.job.updatedAt = Math.max(now, mtimeMs(job) + 1);
@@ -134,6 +139,25 @@ export async function actOnJob(db, p, who, email, extra) {
     await new Promise((ok) => setTimeout(ok, 15 + Math.random() * 40 * (i + 1)));   // 다른 사람이 먼저 저장함 → 다시 읽는다
   }
   throw new RegError('busy', '여러 명이 함께 저장하고 있어요. 다시 눌러 주세요', 503);
+}
+/**
+ * 매장이 누른 설치 확인 되살리기. work 화면은 업무를 통째로 저장하므로, 확인 전 내용을 들고 있던 화면이 바로 뒤에
+ * 저장하면 확인이 사라진다. 직원 기록은 그 직원의 메신저가 다시 보내지만 매장 화면은 이미 닫혔을 수 있어 서버가 한다.
+ * 작업을 저장한 뒤 그 작업들만 본다 (functions/api/jobs.js). 직원이 일부러 지운 확인은 되살리지 않는다.
+ */
+export async function restoreInstalls(env, jobs) {
+  if (talkMode(env) === 'off') return 0;
+  const db = env.JOBS_DB, ids = (Array.isArray(jobs) ? jobs : []).filter((j) => j && j.id && !j.installOkAt && kindOf(j) === 'equip').map((j) => String(j.id));
+  if (!ids.length) return 0;
+  await ensure(db);
+  const lost = (await db.prepare(
+    `SELECT c.job_id, c.done_at, c.done_by, c.done_req FROM talk_confirms c JOIN jobs j ON j.id = c.job_id
+      WHERE c.job_id IN (SELECT value FROM json_each(?1)) AND c.done_at IS NOT NULL AND json_extract(j.data, '$.installOkAt') IS NULL`).bind(JSON.stringify(ids)).all()).results || [];
+  let n = 0;
+  for (const c of lost) {
+    try { if (!(await actOnJob(db, { ...parse(c.done_req), jobId: c.job_id, action: 'installed' }, c.done_by, 'store:' + c.job_id, null, c.done_at)).dup) n++; } catch (e) { if (!(e instanceof RegError && e.code === 'deleted')) console.error('[talk] 설치 확인 되살리기', e && e.message); }
+  }
+  return n;
 }
 export const failed = (e) => {
   if (e instanceof RegError) return json({ error: e.code, message: e.message }, e.status);

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { onRequestGet, onRequestPost } from '../../functions/api/talk.js';
+import { onRequestPost as jobsPost } from '../../functions/api/jobs.js';
 import { onRequestPost as photoPost } from '../../functions/api/talk/photo.js';
 import { onRequestPost as pairPost } from '../../functions/api/auth/pair.js';
 import { onRequestPost as okPost } from '../../functions/api/install-ok.js';
@@ -224,14 +225,34 @@ await t('사진: JPEG 만, DB 에는 이름만, 남의 주소는 넣을 수 없�
   const j = (await send(env, AS({ photos: [k, 'files/2026/12/a.exe', '../x'] }))).jobs[0]; assert.deepEqual(j.thread[0].attachments.map((a) => a.url), ['/api/file?key=' + encodeURIComponent(k)]); assert.ok(!rowOf(env, j.id).data.includes('r2.dev'));
   assert.equal((await send(env, act(j, 'note', { photos: [k] }))).job.thread[1].text, '사진 1장'); assert.deepEqual((await get(env, '?room=as')).msgs.map((m) => m.photos), [[k], [k]]);
 });
+await t('work 에서 맨 끝 업무를 지우고 새로 등록해도 방에 빠지지 않음', async () => {
+  const env = mk(), job = (id) => ({ id, type: 'AS 처리', storeName: '노을마트', status: '접수', createdAt: 1, thread: [{ threadId: 't' + id, parentId: null, status: '요청접수', text: id }] });
+  await get(env); await d1JobsPost(env, { jobs: [job('N1'), job('N2')] }); await get(env, '?after=0');
+  await d1JobsPost(env, { jobTombstones: [{ id: 'N1' }, { id: 'N2' }] }); await d1JobsPost(env, { jobs: [job('N3'), job('N4')] });
+  assert.deepEqual((await get(env, '?after=0')).msgs.map((m) => m.text), ['N1', 'N2', 'N3', 'N4']);
+  await d1JobsPost(env, { jobs: [{ ...job('N3'), memo: '고침', updatedAt: Date.now() }] }); assert.equal((await get(env, '?after=0')).msgs.length, 4);   // 고친 것은 새 업무가 아님
+});
+await t('매장이 설치 확인한 뒤 work 화면이 옛 내용으로 덮어도 확인이 되살아남', async () => {
+  const env = mk(), save = async (jobs, extra) => { const r = await jobsPost({ env, waitUntil, request: new Request('https://t.invalid/api/jobs', { method: 'POST', body: JSON.stringify({ jobs, ...extra }) }) }); await Promise.all(later.splice(0)); return r.status; };
+  const j = await shipped(env), c = await send(env, { op: 'confirm', rid: rid(), jobId: j.id }), tk = c.url.split('#')[1], now = () => JSON.parse(rowOf(env, j.id).data);
+  const ph = await ok(env, tk, {}, { photo: JPG }); await ok(env, tk, { op: 'ok', name: '김하늘', role: '점장', text: '잘 돼요', photos: [ph.key] }); const was = now(), entry = (d) => d.thread.find((e) => e.regStep === 'installed');
+  assert.equal(await save([{ ...c.job, memo: '옛 화면', updatedAt: Date.now() + 5000 }]), 200);
+  const d = now(); assert.equal(C.isDone(d), true); assert.equal(d.memo, '옛 화면'); assert.deepEqual(entry(d), entry(was)); assert.equal(d.installOkAt, was.installOkAt); assert.equal(entry(d).attachments.length, 1);
+  assert.equal((await get(env, '?room=equip')).msgs.filter((m) => m.author === '김하늘 점장').length, 1);   // 방의 글은 그대로 하나
+  await save([{ ...d, memo: '그 뒤', updatedAt: Date.now() + 9000 }]); assert.equal(now().thread.length, d.thread.length);
+  // 직원이 확인 기록을 일부러 지웠으면 그대로 둔다
+  await save([{ ...c.job, updatedAt: Date.now() + 20000 }], { threadTombstones: [{ type: 'thread', threadId: entry(d).threadId, jobId: j.id }] }); assert.equal(entry(now()), undefined);
+});
 await t('휴대폰 연결 번호: 한 번만, 5분, 많이 틀리면 막힘, 명단에서 빠지면 안 됨', async () => {
-  const env = mk(), pair = async (code) => { const r = await pairPost({ env, request: new Request('https://t.invalid/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) }) }); return { s: r.status, c: r.headers.get('set-cookie'), ...(await r.json()) }; };
+  const env = mk(), pair = async (code, ip = '192.0.2.1') => { const r = await pairPost({ env, request: new Request('https://t.invalid/', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify({ code }) }) }); return { s: r.status, c: r.headers.get('set-cookie'), ...(await r.json()) }; };
   const mkCode = async () => (await send(env, { op: 'pair' })).code, c = await mkCode(); assert.match(c, /^[2-9A-HJ-NP-Z]{8}$/); assert.ok(!JSON.stringify(env.JOBS_DB.raw.prepare('SELECT * FROM talk_pair').all()).includes(c));
   const rs = await Promise.all([pair(c.slice(0, 4) + ' ' + c.slice(4).toLowerCase()), pair(c)]); assert.deepEqual(rs.map((r) => r.s).sort(), [200, 401]);
   const ck = /ns_session=([^;]+)/.exec(rs.find((r) => r.s === 200).c); assert.equal((await verifySession(env, ck[1])).email, 'a@example.com'); assert.match(rs.find((r) => r.s === 200).c, /HttpOnly; Secure/);
   const x = await mkCode(); env.JOBS_DB.raw.prepare('UPDATE talk_pair SET expires = 1').run(); assert.equal((await pair(x)).s, 401);
   const g = await mkCode(), kv = env.STORES_KV; env.STORES_KV = { get: async () => JSON.stringify({ users: [] }) }; assert.equal((await pair(g)).s, 401); env.STORES_KV = kv;
-  for (let i = 0; i < 40; i++) await pair('AAAA2222'); assert.equal((await pair(await mkCode())).s, 429);
+  for (let i = 0; i < 40; i++) await pair('AAAA2222'); const h = await mkCode(); assert.equal((await pair(h)).s, 429);
+  assert.equal((await pair(h, '192.0.2.2')).s, 200);   // 남이 틀려도 다른 곳의 직원은 로그인된다
+  assert.ok(!JSON.stringify(env.JOBS_DB.raw.prepare('SELECT * FROM talk_tries').all()).includes('192.0.2'));
 });
 await t('명단에서 빠진 직원은 로그인이 남아 있어도 바로 막힘', async () => { const env = mk(); assert.equal((await get(env, '', {}, 'left@example.com')).s, 401); assert.equal((await send(env, say(), 'left@example.com')).s, 401); });
 
