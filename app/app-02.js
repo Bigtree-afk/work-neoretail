@@ -2908,6 +2908,7 @@ ${text.slice(0, 4000)}`;
         <div style="background:#F9FAFB;border:1px solid var(--gray-200);border-radius:6px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:var(--gray-700)">
           ${p.lineParsed ? `<div style="font-weight:700;margin-bottom:2px;color:var(--gray-800)">→ ${esc(p.lineParsed)}</div>` : ''}
           <div style="font-size:11px;color:var(--gray-500)">${esc(p.lineRaw||p.lineRequest||'-')}</div>
+          ${p.lineReplyTo ? `<div style="font-size:11px;color:var(--gray-600);border-left:3px solid #06C755;padding-left:7px;margin-top:6px">↩ 답장한 글: ${esc(p.lineReplyTo)}</div>` : ''}
         </div>
 
         <!-- 편집 그리드 -->

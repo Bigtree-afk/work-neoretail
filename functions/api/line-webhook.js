@@ -11,8 +11,12 @@
  *   3) KV 큐 'line_raw_queue' 에 push — 1시간마다 line-parse-cron 이 소비
  *
  * 큐 항목:
- *   { id, ts, room, sender, text, raw }
+ *   { id, ts, room, sender, text, quotedMsgId?, raw }
+ *     text        — 글에 적힌 비밀번호는 [가림] 으로 바꿔 저장
+ *     quotedMsgId — 답장이면 원래 글의 LINE 메시지 번호 (다른 항목의 raw.msgId 와 짝)
  */
+
+import { maskSecrets } from '../_shared/line-text.js';
 
 const QUEUE_KEY     = 'line_raw_queue';
 const QUEUE_MAX     = 5000;
@@ -70,7 +74,8 @@ export async function onRequestPost({ request, env }) {
       roomType: src.type || '',
       userId,
       sender: senderName || '',
-      text:   msg.text || '',
+      text:   maskSecrets(msg.text || ''),
+      ...(msg.quotedMessageId ? { quotedMsgId: String(msg.quotedMessageId) } : {}),
       raw:    { srcType: src.type, msgId: msg.id },
     });
     added++;
