@@ -2689,7 +2689,7 @@
     const el = document.getElementById('quoteRoot');
     if (!el || _quoteStarted) return;
     _quoteStarted = true;
-    try { await (await import('/quote/host.js?v=2026-12-24-quote')).start(el); }
+    try { await (await import('/quote/host.js?v=2026-12-24-quote-preset')).start(el); }
     catch (e) { _quoteStarted = false; el.textContent = '견적 화면을 불러오지 못했어요. 다시 눌러 주세요'; console.warn('[quote]', e); }
   }
 

@@ -276,5 +276,26 @@ export function slotOf(w) {
   const wide = { 스캐너: '핸드 스캐너', 프린터: '영수증 프린터' }[h];
   return fit.length ? fit.sort((a, b) => b.w.quals.size - a.w.quals.size)[0].kind : wide || '';
 }
+/**
+ * 글에서 받는 매장을 찾는다 → { store } 등록 매장 | { name } 목록에 없는 매장(말한 이름 그대로) | null
+ * rest = 장비로 읽지 않은 말. "별빛마트 바다점"인데 목록에 "별빛마트 하늘점"만 있으면 하늘점으로 바꾸지 않고 말한 이름을 쓴다
+ */
+const PLACE = /(?:마트|슈퍼|식당|분식|카페|편의점|상회|유통|푸드|정육점?|약국|빵집|베이커리|치킨|반점|김밥|식자재|[가-힣]{2,}점)$/, NOT_PLACE = /^(?:가맹점|할인점|편의점|음식점|정육점|거래처|매장|시점|지점|본점|신규점|전문점|대리점|판매점)$/, PLAIN = /^(?:식자재|할인|대형|중형|소형)?(?:마트|슈퍼|식당|분식|카페|반점|김밥|유통|푸드|상회|치킨|약국|빵집|식자재)$/;
+export function placeOf(text, rest, searchStores) {
+  const bare = (w) => (w.length > 2 ? w.replace(/(?:에서|에게|이요|인데요?|이에요|예요|으로|에|은|는|로|의)$/, '') : w), flat = (s) => String(s || '').replace(/\s/g, ''), left = new Set(rest.map((w) => flat(bare(w))));
+  const ws = String(text).split(/[\s,]+/).filter(Boolean).map(bare), gear = (w) => { const r = read(w); return !!(r.heads.length || r.codes.length); }, free = (w) => !!w && (left.has(flat(w)) || !gear(w)), branch = (i) => (free(ws[i + 1]) && /[가-힣]점$/.test(ws[i + 1]) && !/^(?:가맹|거래|매)점$/.test(ws[i + 1]) ? ws[i + 1] : '');
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]; if (w.length < 3) continue;
+    const hit = searchStores(w).filter((s) => flat(s.name).includes(flat(w))), more = branch(i), both = more && hit.filter((s) => flat(s.name).includes(flat(more)));
+    if (hit.length && more) return both.length === 1 ? { store: both[0] } : both.length ? null : { name: `${w} ${more}` };
+    if (hit.length === 1) return { store: hit[0] };
+  }
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]; if (!free(w) || !PLACE.test(w) || NOT_PLACE.test(w) || searchStores(w).some((s) => flat(s.name).includes(flat(w)))) continue;   // 등록 매장 여럿과 맞으면 고르지 않고 비워 둔다
+    const front = PLAIN.test(w) ? (free(ws[i - 1]) ? ws[i - 1] + ' ' : null) : ''; if (front === null) continue;
+    return { name: [front + w, branch(i)].filter(Boolean).join(' ') };
+  }
+  return null;
+}
 /** 상품 이름에서 창고용 표시를 뺀 이름: "신)GNTM)포스(GNM220110001)" → "포스" */
 export const tidy = (s) => String(s).replace(/\(\s*GN[MT]+\d*\s*\)/gi, '').replace(/^\s*(?:신\)|GN[MT]+\)|우\)|도\)|존\))+/gi, '').trim() || String(s);

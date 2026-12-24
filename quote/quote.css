@@ -45,3 +45,5 @@
 @media(max-width:1100px){.qt-two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.qt-row{grid-template-columns:62px minmax(0,1fr) 26px;grid-template-areas:"p n m" "q r r" "s s s" "c c c"}.qt-cands{grid-area:c}.qt-kitn{margin-left:0}.qt-seg button{padding:8px 12px}.qt-ph{grid-area:p}.qt-nm{grid-area:n}.qt-mv{grid-area:m}.qt-row>label:nth-of-type(1){grid-area:q}.qt-row>label:nth-of-type(2){grid-area:r}.qt-row strong{grid-area:s}
 .qt-li{grid-template-columns:minmax(0,1fr) auto}.qt-li strong{grid-column:1/-1}.qt input,.qt select,.qt textarea{font-size:16px}}
+.qt-pre{border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:10px 12px;margin:0 0 12px}.qt-pre>b{font-size:14px;color:var(--gray-900,#111827)}.qt-pre small,#qtStoreNote{color:var(--gray-600,#4B5563)}.qt-pre .qt-btns{align-items:center;margin:8px 0 0}.qt .qt-pre #qtPreName{flex:1 1 180px;margin:0}.qt-pre .qt-kitn{margin-left:0}.qt-pre .qt-del{color:#B91C1C}
+#qtStoreNote{display:block;font-weight:400;margin-top:3px}

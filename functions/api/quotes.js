@@ -1,13 +1,15 @@
 /**
  * 📄 견적서 API — 로그인한 직원만 (2026-12-24). 화면은 quote/editor.js, 규칙은 quote/core.js
  *
- *   GET  /api/quotes            → { list, items, suppliers, templates, admin }
+ *   GET  /api/quotes            → { list, items, presets, suppliers, templates, admin }
  *   GET  /api/quotes?id=<id>    → { quote, version, link, contract }
  *   GET  /api/quotes?job=<업무 번호> → { quotes:[{ id, no, to, total, valid, state, saved_at, linked, sent_at, sent_how, expired, contract, open }] } 새것부터
  *        state: '작성 중' | '링크 만듦' | '보냄' | '기간 지남' | '계약서 작성'. 보냄은 직원이 보내기·복사·저장을 누른 때다 (고객이 받았는지는 모른다)
  *   POST { op:'save', quote, version }   → { quote, version, link }     새 견적은 id 없이
  *   POST { op:'link', id, version }      → 고객 링크를 만들거나 지금 내용을 링크에 반영
  *   POST { op:'word', w, ref }           → 이 말에는 이 상품을 골랐다고 기억
+ *   POST { op:'preset', name, items, memo, over } → 자주 쓰는 구성을 저장 (모든 직원이 함께 쓴다). 같은 이름은 over 일 때만 바꾼다
+ *   POST { op:'unpreset', id }           → 프리셋을 지운다. 이미 만든 견적은 그대로다
  *   POST { op:'sent', id, how }          → 직원이 보내기를 눌렀다고 적는다. how: 'link' | 'file' | 'copy'
  *   POST { op:'unlink', id }             → 링크를 끊는다 (그 주소는 다시 살아나지 않는다)
  *   POST { op:'remove', id }             → 목록에서 빼고 링크도 끊는다 (자료는 남는다)
@@ -42,12 +44,12 @@ export async function onRequestGet({ request, env, data }) {
     const r = await db.prepare(`SELECT * FROM quotes WHERE id = ?1 AND removed = 0`).bind(id).first();
     return r ? json(full(r)) : GONE();
   }
-  const [rows, items, set, words] = await Promise.all([
+  const [rows, items, set, words, presets] = await Promise.all([
     db.prepare(`SELECT * FROM quotes WHERE removed = 0 ORDER BY created_at DESC LIMIT 300`).all(), itemList(env),
-    settings(db), db.prepare(`SELECT w, ref FROM quote_words ORDER BY n DESC, at DESC LIMIT 2000`).all(),
+    settings(db), db.prepare(`SELECT w, ref FROM quote_words ORDER BY n DESC, at DESC LIMIT 2000`).all(), presetList(db),
   ]);
   const list = (rows.results || []).map((r) => { const q = cleanQuote(parse(r.data)); return { id: r.id, no: r.no, to: q.to.name, date: q.date, valid: q.valid, total: totals(q).total, count: live(q).length, by: q.staff.name, link: !!r.token && r.until > Date.now() }; });
-  return json({ list, items, words: words.results || [], ...set, admin: isAdmin(email) });
+  return json({ list, items, words: words.results || [], presets, ...set, admin: isAdmin(email) });
 }
 
 export async function onRequestPost({ request, env, data }) {
@@ -68,6 +70,17 @@ export async function onRequestPost({ request, env, data }) {
     await db.prepare(`INSERT INTO quote_words (w, ref, at) VALUES (?1, ?2, ?3) ON CONFLICT(w, ref) DO UPDATE SET n = n + 1, at = excluded.at`).bind(w, ref, now).run();
     return json({ ok: true });
   }
+  if (p.op === 'preset') {
+    const name = String(p.name || '').replace(/\s+/g, ' ').trim().slice(0, 40), q = cleanQuote({ items: p.items, memo: p.memo });
+    if (!name || !live(q).length) return oops(400, 'bad_request', '프리셋 이름과 장비를 넣어 주세요');
+    const had = await db.prepare(`SELECT id FROM quote_presets WHERE name = ?1`).bind(name).first();
+    if (had && !p.over) return oops(409, 'same_name', '같은 이름의 프리셋이 있어요. 다른 이름을 적어 주세요');
+    if (!had && ((await db.prepare(`SELECT count(*) n FROM quote_presets`).first()) || {}).n >= 60) return oops(400, 'full', '프리셋은 60개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요');
+    await db.prepare(`INSERT INTO quote_presets (id, name, data, by_email, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(name) DO UPDATE SET data = excluded.data, by_email = excluded.by_email, at = excluded.at`)
+      .bind('p-' + crypto.randomUUID(), name, JSON.stringify({ items: q.items, memo: q.memo }), email, now).run();
+    return json({ ok: true, presets: await presetList(db) });
+  }
+  if (p.op === 'unpreset') { await db.prepare(`DELETE FROM quote_presets WHERE id = ?1`).bind(id).run(); return json({ ok: true, presets: await presetList(db) }); }
   if (p.op === 'settings') {
     if (!isAdmin(email)) return oops(403, 'admin_only', '회사 정보와 계약서 양식은 관리자만 고칠 수 있어요');
     const put = (k, v) => db.prepare(`INSERT INTO quote_settings (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(k, JSON.stringify(v)).run();
@@ -106,6 +119,10 @@ export async function onRequestPost({ request, env, data }) {
     return r ? json(full(r)) : BUSY();
   }
   return oops(400, 'bad_request', '알 수 없는 요청이에요');
+}
+
+async function presetList(db) {
+  return ((await db.prepare(`SELECT id, name, data FROM quote_presets ORDER BY name LIMIT 60`).all()).results || []).map((r) => { const d = parse(r.data) || {}; return { id: r.id, name: r.name, items: d.items || [], memo: d.memo || '' }; });
 }
 
 async function settings(db) {

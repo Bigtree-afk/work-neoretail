@@ -194,4 +194,18 @@ await t('계약 조건을 쭉 적으면 양식의 칸에 들어간다', () => {
   assert.deepEqual(r.values, { 방식: 'A2 회수', 개월수: '24', 영업지원금: '3000000', 신용건당회수액: '50', 체크건당회수액: '25', 반복지급: '예', 제외금액: '5000', 제외기준: '미만', 간편결제제외: '예' });
   assert.deepEqual(K.fill(F, K.valuesOf(F, { 갑_상호: '별빛마트' }, r.values)).blocks, [{ t: 'p', s: '다시 준다' }, { t: 'bx', cells: ['상호', '별빛마트'] }]); assert.equal(K.readTerms('아무 조건', [F]).tpl, '');
 });
+await t('등록하지 않은 매장: 말한 이름 그대로 쓰고, 비슷한 등록 매장으로 바꾸지 않는다', async () => {
+  const ST = [{ id: 'a', name: '별빛마트 하늘점', address: '예시시 가온로' }, { id: 'c', name: '코끼리마트 1호점' }, { id: 'd', name: '코끼리마트 2호점' }], find = (q) => ST.filter((s) => (s.name + (s.address || '')).includes(q));
+  const p = (s) => { const r = L.placeOf(s, L.hear(s, CAT).rest, find); return r && (r.store ? r.store.id : r.name); };
+  for (const [s, want] of [['별빛마트 바다점 포스 2대 견적', '별빛마트 바다점'], ['별빛마트 하늘점 포스 2대', 'a'], ['별빛마트에 돈통 하나', 'a'], ['코끼리마트 2호점 포스 1대', 'd'], ['코끼리마트 포스 1대', null], ['새로운분식에 돈통 하나', '새로운분식'], ['나래 식자재마트 포스 한 대', '나래 식자재마트'], ['신규 가맹점 포스 2대 견적', null], ['예시시 포스 1대', null], ['포스 두 대랑 돈통 하나', null]]) assert.equal(p(s), want, s);
+  // 매장 번호 없이도 저장, 링크까지 된다
+  const env = mk(), r = await post(env, { op: 'save', quote: Q({ storeId: '', to: { name: '새로운분식', person: '' } }) }); assert.equal(r.s, 200); assert.equal((await post(env, { op: 'link', id: r.quote.id, version: r.version })).s, 200);
+});
+await t('프리셋: 직원이 함께 쓰고, 같은 이름은 물어본 뒤에만 바꾼다', async () => {
+  const env = mk(), items = [{ ref: 'ec-1', name: '지어낸 포스', qty: 2, price: 900000, cost: COST }, { kind: '돈통', qty: 0 }];
+  assert.equal((await post(env, { op: 'preset', name: '', items })).s, 400); assert.equal((await post(env, { op: 'preset', name: '빈 것', items: [] })).s, 400); assert.equal((await post(env, { op: 'preset', name: '가', items }, '')).s, 401);
+  const a = await post(env, { op: 'preset', name: ' 소형  마트 ', items, memo: '설치비 포함' }); assert.equal(a.presets[0].name, '소형 마트'); assert.equal(a.presets[0].items.length, 2); assert.ok(!a.t.includes(String(COST)));
+  assert.equal((await post(env, { op: 'preset', name: '소형 마트', items })).s, 409); const b = await post(env, { op: 'preset', name: '소형 마트', items: items.slice(0, 1), over: true }, ADMIN); assert.equal(b.presets.length, 1); assert.equal(b.presets[0].items.length, 1);
+  assert.equal((await get(env)).presets.length, 1); assert.equal((await post(env, { op: 'unpreset', id: b.presets[0].id })).presets.length, 0);
+});
 console.log(n + '개 통과');
