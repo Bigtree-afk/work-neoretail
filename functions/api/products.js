@@ -11,7 +11,7 @@
  * 로그인은 _middleware.js 가 확인한다. 들여오기는 상품을 지우지 않는다 (파일에 없는 상품은 개수만 알려 준다).
  */
 import { ADMIN_EMAILS } from '../_shared/auth.js';
-import { CATEGORIES, MAKER_STATES, applyPatch, cleanRow, ensureProducts, idOfCode, makerStates, makersOf, mergeImport, newItem, switchMaker, toPublic, updateProduct } from '../_shared/products.js';
+import { CATEGORIES, MAKER_STATES, applyPatch, cleanRow, ensureProducts, idOfRow, makerStates, makersOf, mergeImport, newItem, switchMaker, toPublic, updateProduct } from '../_shared/products.js';
 
 const MAX_BODY = 2_000_000, MAX_ROWS = 3000, CHUNK = 200;
 const json = (obj, status = 200, extra) => new Response(status === 304 ? null : JSON.stringify(obj), {
@@ -99,7 +99,7 @@ async function importRows(db, p, email) {
   for (const x of (await db.prepare(`SELECT id, data, version FROM products`).all()).results || []) have.set(x.id, x);
   const write = []; let added = 0, changed = 0, same = 0;
   for (const r of rows.values()) {
-    const cur = have.get(idOfCode(r.code)), n = mergeImport(cur ? JSON.parse(cur.data) : null, r, off);
+    const cur = have.get(idOfRow(r)), n = mergeImport(cur ? JSON.parse(cur.data) : null, r, off);
     if (!n) { same++; continue; }
     if (cur) changed++; else added++;
     write.push({ id: n.id, data: JSON.stringify(n), v: cur ? cur.version : 0 });

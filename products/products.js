@@ -4,6 +4,7 @@ import { label, loadProducts, photoHtml, readProductFile, searchProducts } from 
 const $ = (id) => document.getElementById(id), LIMIT = 300;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let D = { items: [], categories: [], canImport: false, makers: [] }, cat = '', table = false;
+const when = (f) => (f.at ? `${f.at.slice(0, 4)}년 ${Number(f.at.slice(5))}월` : '날짜 모름');
 const won = (n) => (n == null ? '' : n.toLocaleString('ko-KR'));
 
 let toastT; const toast = (m) => { $('toast').textContent = m; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').textContent = ''; }, 5000); };
@@ -21,10 +22,10 @@ const replace = (it) => { const i = D.items.findIndex((x) => x.id === it.id); if
 const SHOW = { live: (x) => !x.hidden, todo: (x) => !x.use, off: (x) => x.hidden, all: () => true };
 const base = (category) => searchProducts(D.items, $('q').value, { category, equipmentOnly: true, categories: D.categories, includeHidden: true })
   .filter(SHOW[$('show').value]).filter((x) => !$('nophoto').checked || !x.photo);
-const card = (x) => `<li><button type="button" class="card${x.hidden ? ' off' : ''}" data-id="${esc(x.id)}"><span class="pic">${photoHtml(x)}</span><b>${esc(label(x))}</b><span class="sub">${esc([x.cond, x.category, x.maker, x.use === '안 씀' ? '안 쓰는 장비' : ''].filter(Boolean).join(' · '))}</span>${x.sale != null ? `<span class="price">${won(x.sale)}원</span>` : ''}</button></li>`;
+const card = (x) => `<li><button type="button" class="card${x.hidden ? ' off' : ''}" data-id="${esc(x.id)}"><span class="pic">${photoHtml(x)}</span><b>${esc(label(x))}</b><span class="sub">${esc([x.cond, x.category, x.maker, x.use === '안 씀' ? '안 쓰는 장비' : ''].filter(Boolean).join(' · '))}</span>${x.sale != null ? `<span class="price">${won(x.sale)}원</span>${x.saleFrom ? `<span class="sub${x.saleFrom.old ? ' oldp' : ''}">${x.saleFrom.old ? '오래된 가격, ' : ''}${esc(when(x.saleFrom))} 견적</span>` : ''}` : ''}</button></li>`;
 const line = (x) => { const n = esc(label(x)); return `<tr data-row="${esc(x.id)}"><td><button type="button" class="link" data-id="${esc(x.id)}">${n}</button><small>${esc([x.category, x.model, x.cond].filter(Boolean).join(' · '))}</small></td>
   <td><div class="seg" role="group" aria-label="${n} 사용 여부">${['사용', '안 씀'].map((u) => `<button type="button" data-use="${u}" aria-pressed="${x.use === u}">${u}</button>`).join('')}</div></td>
-  ${['cost', 'sale'].map((k) => `<td><input inputmode="numeric" data-won="${k}" aria-label="${n} ${k === 'cost' ? '원가' : '판매가'}" value="${won(x[k])}"></td>`).join('')}</tr>`; };
+  ${['cost', 'sale'].map((k) => `<td><input inputmode="numeric" data-won="${k}" aria-label="${n} ${k === 'cost' ? '원가' : '판매가'}" value="${won(x[k])}">${k === 'sale' && x.saleFrom ? `<small class="${x.saleFrom.old ? 'oldp' : ''}">${x.saleFrom.old ? '오래된 가격, ' : ''}${esc(when(x.saleFrom))} 견적</small>` : ''}</td>`).join('')}</tr>`; };
 function draw() {
   const n = {}; for (const c of D.categories) n[c.name] = base(c.name).length;
   const btn = (v, t, k) => `<button type="button" data-c="${esc(v)}" aria-pressed="${v === cat}">${esc(t)}<small>${k}</small></button>`;
@@ -50,6 +51,7 @@ async function saveCell(el, patch, back) {
     const it = (await post({ op: 'save', id, patch })).item; replace(it);
     tr.querySelectorAll('[data-use]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.use === it.use)));
     if (el.dataset.won) el.value = won(it[el.dataset.won]);
+    if (el.dataset.won === 'sale' && !it.saleFrom && el.nextElementSibling) el.nextElementSibling.remove();
     $('toast').textContent = '';
   } catch (x) { back(); toast(x.message); } finally { el.disabled = false; }
 }
@@ -107,8 +109,8 @@ const readFields = () => ({ ...($('fname') ? { name: $('fname').value.trim(), sp
 
 function open(it) {
   const ph = it.photo, page = ph && /^https?:\/\//.test(ph.page) ? ph.page : '';
-  dlg.innerHTML = `<form method="dialog"><h2>${esc(label(it))}</h2><span class="src">${it.code ? '품목코드 ' + esc(it.code) : '직원이 추가한 상품'}</span>
-    ${it.note ? `<p class="note">확인할 내용: ${esc(it.note)}</p>` : ''}<div class="pic">${photoHtml(it)}</div>
+  dlg.innerHTML = `<form method="dialog"><h2>${esc(label(it))}</h2><span class="src">${it.code ? '품목코드 ' + esc(it.code) : '이카운트에 없는 상품'}</span>
+    ${it.saleFrom ? `<p class="note">판매가 ${won(it.sale)}원은 예전 견적서에서 가져왔어요. ${esc([it.saleFrom.note, '마지막 견적 ' + when(it.saleFrom), '부가세 별도'].filter(Boolean).join(', '))}.${it.saleFrom.old ? ' 오래된 가격이니 확인하고 고쳐 주세요.' : ''}</p>` : ''}    ${it.note ? `<p class="note">확인할 내용: ${esc(it.note)}</p>` : ''}<div class="pic">${photoHtml(it)}</div>
     <p class="src">${ph ? `${ph.owner ? esc(ph.owner) + ' 공식 사진' : esc(ph.kind)}${page ? `, 출처 <a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(new URL(page).hostname)}</a>` : ''}${ph.note ? '. ' + esc(ph.note) : ''}` : ''}</p>
     <button type="button" class="btn" data-a="photo">${ph ? '사진 바꾸기' : '사진 올리기'}</button>
     ${fields(it, !it.code)}<p class="msg" role="alert"></p>

@@ -54,7 +54,7 @@ export function parseCsv(text) {
 const COLS = {
   code: ['품목코드'], name: ['품목명'], spec: ['규격', '규격명', '규격정보'], unit: ['단위'],
   category: ['분류'], maker: ['제조사'], model: ['모델'], cond: ['상태'], use: ['사용 여부'], memo: ['메모'], note: ['확인할 내용'],
-  cost: ['원가', '원가(원)'], sale: ['판매가', '판매가(원)'], ecCost: ['입고단가'], ecSale: ['출고단가'],
+  cost: ['원가', '원가(원)'], sale: ['판매가', '판매가(원)'], ecCost: ['입고단가'], ecSale: ['출고단가'], oldSale: ['견적 판매가'], oldAt: ['견적 날짜'], oldNote: ['견적 메모'],
   page: ['사진 페이지'], src: ['사진 주소'], kind: ['사진 구분'], owner: ['사진 제조사'], photoNote: ['사진 메모'], terms: ['사진 이용 조건'],
 };
 /** 표(줄들의 배열) → 들여올 줄. "카테고리(추정)" 열은 쓰지 않는다. */

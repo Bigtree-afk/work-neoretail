@@ -14,6 +14,7 @@
  *     version, updatedAt }
  *   use: '' (아직 안 정함) | '사용' | '안 씀'.  '안 씀' 이면 hidden 이 true — 지우지 않고 숨긴다.
  *   cost·sale(원가·판매가, 원, 없으면 null)은 GET /api/products?prices=1 일 때만 붙는다.
+ *   saleFrom: null | { at: '2015-08', note, old } — 판매가를 예전 견적서에서 가져왔을 때만. old 면 3년이 넘은 값. 직원이 판매가를 적으면 사라진다.
  */
 
 // [분류, 장비인가, [포함 단어…]] — 위에서부터 먼저 맞는 것이 이긴다. 순서가 중요하다.
@@ -122,6 +123,9 @@ export function pageUrl(v) {
 }
 
 export const idOfCode = (code) => 'ec-' + code;
+// 품목코드 칸이 add-01 처럼 적힌 줄은 이카운트에 없는 상품이다. 화면에는 품목코드 없이 '직접 추가한 상품'으로 보인다.
+const OWN = /^add-\d{1,4}$/;
+export const idOfRow = (r) => (OWN.test(r.code) ? 'my-' + r.code : idOfCode(r.code));
 
 /** 들여온 한 줄 → 정리한 값. 품목코드나 품목명이 없으면 null. 읽지 못한 칸은 bad 에 센다 */
 export function cleanRow(r) {
@@ -136,6 +140,8 @@ export function cleanRow(r) {
     category: isCategory(category) ? category : '', cond: CONDS.includes(cond) ? cond : '', use: use || '',
     cost: won(r.cost), sale: won(r.sale), ecCost: won(r.ecCost) || null, ecSale: won(r.ecSale) || null,
     memo: cut(r.memo, 300), note: cut(r.note, 200),
+    // 예전 견적서에서 뽑은 판매가. 이카운트 단가나 직원이 적은 판매가가 있으면 쓰지 않는다.
+    oldSale: won(r.oldSale) || null, oldAt: /^20\d\d-(0[1-9]|1[0-2])$/.test(cut(r.oldAt, 7)) ? cut(r.oldAt, 7) : '', oldNote: cut(r.oldNote, 100),
     // 제조사 공식 사이트 사진만 받는다. 누구 것인지 적혀 있지 않으면 받지 않는다.
     owner, page: pageUrl(r.page), src: cut(r.kind, 20) === '공식' && owner ? safeWebUrl(r.src) : '', photoNote: cut(r.photoNote, 100), terms: cut(r.terms, 200), bad,
   };
@@ -147,9 +153,10 @@ export function cleanRow(r) {
  * 직원용 정리표에 적힌 사용 여부·원가·판매가·메모는 사람이 정한 것으로 친다. 빈칸은 지우지 않는다.
  */
 export function mergeImport(cur, r, off = new Set()) {
-  const n = cur ? { ...cur } : { id: idOfCode(r.code), code: r.code, cond: '', use: '', memo: '', photo: null };
+  const own = OWN.test(r.code), n = cur ? { ...cur } : { id: idOfRow(r), code: own ? '' : r.code, cond: '', use: '', memo: '', photo: null };
   const mine = { ...(n.byStaff || {}) };
-  n.name = r.name; n.spec = r.spec; n.unit = r.unit || n.unit || '';
+  if (!own || !cur) { n.name = r.name; n.spec = r.spec; }
+  n.unit = r.unit || n.unit || '';
   if (r.maker) n.maker = r.maker;
   if (r.model) n.model = r.model;
   if (r.note) n.note = r.note;
@@ -158,8 +165,10 @@ export function mergeImport(cur, r, off = new Set()) {
   if (!mine.category) n.category = r.category || (cur && cur.category && !renamed(cur, r) ? cur.category : classify(r.name, r.spec));
   if (!mine.cond) n.cond = r.cond || condOf(r.name, r.spec) || (cur && !renamed(cur, r) ? cur.cond : '');
   for (const [k, ec] of [['cost', r.ecCost], ['sale', r.ecSale]]) {
-    if (r[k] !== null) { n[k] = r[k]; mine[k] = true; } else if (ec !== null && !mine[k]) n[k] = ec;
+    if (r[k] !== null) { n[k] = r[k]; mine[k] = true; if (k === 'sale') delete n.saleFrom; } else if (ec !== null && !mine[k]) { n[k] = ec; if (k === 'sale') delete n.saleFrom; }
   }
+  // 비어 있거나 전에도 견적서에서 가져온 값일 때만 채운다
+  if (r.oldSale !== null && !mine.sale && r.sale === null && r.ecSale === null && (n.sale == null || n.saleFrom)) { n.sale = r.oldSale; n.saleFrom = { at: r.oldAt, note: r.oldNote }; }
   if (Object.keys(mine).length) n.byStaff = mine;
   if (r.src && !(cur && cur.photo) && !(cur && cur.photoOff && cur.photoOff.owner === r.owner)) {
     n[off.has(r.owner) ? 'candOff' : 'cand'] = { src: r.src, page: r.page, kind: '공식', owner: r.owner, note: r.photoNote, terms: r.terms };
@@ -190,6 +199,7 @@ export function applyPatch(cur, p) {
     const v = wonOf(p[k]);
     if (Number.isNaN(v)) return { error: `${name}는 숫자로만 적어 주세요` };
     n[k] = v; n.byStaff[k] = true;
+    if (k === 'sale') delete n.saleFrom;
   }
   if ('maker' in p) n.maker = cut(p.maker, 60);
   if ('model' in p) n.model = cut(p.model, 60);
@@ -241,6 +251,9 @@ export function makersOf(docs, states = new Map()) {
   return [...m.values()].map((x) => { const state = states.get(x.name) || 'on'; return { ...x, state, label: MAKER_STATES[state] }; }).sort((a, b) => b.items - a.items || a.name.localeCompare(b.name, 'ko'));
 }
 
+/** 'YYYY-MM' 이 3년보다 오래됐는가. 날짜를 모르면 오래된 것으로 본다 */
+export const isOld = (at, now = Date.now()) => { const [y, m] = String(at || '').split('-').map(Number), d = new Date(now); return !y || (d.getUTCFullYear() - y) * 12 + d.getUTCMonth() + 1 - m > 36; };
+
 /** 표 한 줄 → 화면·견적서·메신저가 받는 모양. 원가·판매가는 prices 를 달라고 할 때만 */
 export function toPublic(row, prices = false) {
   let d; try { d = JSON.parse(row.data); } catch (_) { return null; }
@@ -252,7 +265,7 @@ export function toPublic(row, prices = false) {
     cond: d.cond || '', use: d.use || '', hidden: d.use === '안 씀', memo: d.memo || '', note: d.note || '',
     photo: ph ? { key: ph.key, url: photoUrl(ph.key), kind: ph.kind || '', owner: ph.owner || '', page: ph.page || '', note: ph.note || '' } : null,
     photoTodo: !ph && !!(d.cand && d.cand.src),
-    ...(prices ? { cost: won(d.cost), sale: won(d.sale) } : {}),
+    ...(prices ? { cost: won(d.cost), sale: won(d.sale), saleFrom: d.saleFrom && won(d.sale) !== null ? { at: d.saleFrom.at, note: d.saleFrom.note, old: isOld(d.saleFrom.at) } : null } : {}),
     version: Number(row.version) || 1, updatedAt: Number(row.updated_at) || 0,
   };
 }

@@ -169,6 +169,21 @@ await t('직원이 상품 추가: 서버를 넣고 사진을 올리고, 들여�
   assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { name: '바꿈' } }, STAFF)).item.name, '카드체크기 K501', '이카운트 이름은 여기서 못 바꾼다');
   assert.equal((await send(env, { op: 'import', rows: ROWS, dryRun: true })).missing, 0);
 });
+await t('이카운트에 없는 상품과 예전 견적 가격: 오래된 값은 표시하고, 직원이 적은 값이 이긴다', async () => {
+  const env = mk(), row = (o) => ({ code: 'add-01', name: '핸드스캐너 가나100', spec: '신품', oldSale: '180000', oldAt: '2015-08', oldNote: '견적 3건 평균', ...o });
+  const imp = (rows) => send(env, { op: 'import', rows }), one = async (id = 'my-add-01') => (await get(env, STAFF, {}, '?prices=1')).items.find((x) => x.id === id);
+  await imp([row(), { code: 'A1', name: '카드체크기 K501', ecSale: '90000', oldSale: '70000', oldAt: '2026-01' }, { code: 'A2', name: '저울', oldSale: '50000', oldAt: '언제' }]);
+  let x = await one(); assert.deepEqual([x.code, x.name, x.category, x.cond, x.use, x.cost, x.sale, x.saleFrom], ['', '핸드스캐너 가나100', '스캐너', '신품', '', null, 180000, { at: '2015-08', note: '견적 3건 평균', old: true }]);
+  x = await one('ec-A1'); assert.deepEqual([x.sale, x.saleFrom], [90000, null], '이카운트 단가가 먼저'); assert.equal((await one('ec-A2')).saleFrom.old, true, '날짜를 모르면 오래된 값');
+  assert.ok(!JSON.stringify((await get(env)).items).includes('saleFrom'), '가격을 달라고 할 때만');
+  assert.equal((await imp([row()])).same, 1); assert.equal((await imp([row({ oldSale: '190000', oldAt: '2026-10' })])).changed, 1);
+  assert.ok(P.isOld('2023-10', Date.UTC(2026, 10, 1)) && !P.isOld('2023-11', Date.UTC(2026, 10, 1)));
+  // 직원이 이름과 가격을 고치면 다시 들여와도 그대로
+  await send(env, { op: 'save', id: 'my-add-01', patch: { name: '스캐너 가나100', sale: '200000' } }, STAFF); await imp([row()]);
+  x = await one(); assert.deepEqual([x.name, x.sale, x.saleFrom], ['스캐너 가나100', 200000, null]);
+  await send(env, { op: 'save', id: 'my-add-01', patch: { sale: '' } }, STAFF); await imp([row()]); assert.equal((await one()).sale, null, '일부러 비운 판매가도 그대로');
+  assert.equal((await img(env, 'id=my-add-01&from=own', JPG, STAFF)).s, 200); assert.equal((await send(env, { op: 'import', rows: ROWS, dryRun: true })).missing, 0);
+});
 await t('찾기', () => {
   const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
   const o = { equipmentOnly: true, categories: P.CATEGORIES }; const f = (q, x) => searchProducts(items, q, { ...o, ...x }).map((i) => i.id);
