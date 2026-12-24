@@ -5,11 +5,12 @@ import {
   AS_HOW, COND, GRADES, ITEMS, ITEM_BY, KINDS, MODES, SEND, SHIP_HOW, URGENCY, equipText, hasRequest, isDirect, isDone, jobSort, kindOf, kstDay, lineText,
   looksSecret, missingOf, needsDeposit, normThread, planText, rootDone, rootsOf, stageOf, titleOf, whoOf,
 } from './job-rules.js';
-import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, store, thumbs } from './base.js';
+import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, showDlg, store, thumbs } from './base.js';
 
 const newForm = () => ({ kind: '', store: null, unknown: false, name: '', phone: '', contact: '', text: '', urgency: '', assignee: '', asEquip: '', items: [{ type: ITEMS[0].type, qty: '', etcName: '' }], equip: [], sendBy: '', eqQ: '', eqCat: '', mode: '', amount: '', photos: [], rid: rid(), from: '' });
 let F = newForm(), jobsOf = null, saved = null, saving = false, formErr = '';
 let find = { store: null, jobs: null, err: '' };
+const doneTab = { new: false, find: false };   // 완료 업무만 보는 중인지 (화면마다)
 let open = null;                       // 펼친 업무 { id, at, mode, d(입력값), rid, err, busy, ask }
 export const cache = new Map();        // 업무 id → 최신 내용 (대화방 카드도 이것을 본다)
 export const hooks = { changed() {}, go() {} };
@@ -95,9 +96,16 @@ const eqRow = (r, i) => `<div class="eqr">${r.productId ? `<div class="n"><small
   <div class="${r.condition === 'used' ? 'two' : ''}"><select data-eq="${i}" data-k="condition" aria-label="신품 또는 중고"><option value="">상태</option>${Object.entries(COND).map(([k, v]) => `<option value="${k}"${r.condition === k ? ' selected' : ''}>${v}</option>`).join('')}</select>${r.condition === 'used' ? `<select data-eq="${i}" data-k="grade" aria-label="중고 등급 (선택)"><option value="">등급</option>${GRADES.map((g) => `<option${r.grade === g ? ' selected' : ''}>${g}</option>`).join('')}</select>` : ''}</div>
   <label class="q"><input type="text" inputmode="numeric" data-eq="${i}" data-k="qty" aria-label="대수" value="${esc(r.qty)}">대</label></div>`;
 
+// 진행 중과 완료를 나눠 본다. 처음에는 늘 진행 중
+function jobTabs(l, at) {
+  const on = doneTab[at], d = l.filter(isDone), o = l.filter((j) => !isDone(j)), show = on ? d : o;
+  const b = (v, name, n) => `<button type="button" data-do="jobtab" data-at="${at}" data-v="${v}" aria-pressed="${on === !!v}">${name} ${n}</button>`;
+  return `<div class="seg" role="group" aria-label="업무 상태">${b('', '진행 중', o.length)}${b('1', '완료 업무', d.length)}</div>
+    ${at === 'new' && !on && o.length ? '<div class="none">같은 일이면 새로 등록하지 말고 여기에 이어서 적어 주세요.</div>' : ''}<div class="jl">${show.map((j) => jobCard(j, at)).join('') || `<div class="none">${on ? '완료 업무가 없어요' : '진행 중인 업무가 없어요'}</div>`}</div>`;
+}
+
 export function drawNew() {
   const el = $('paneNew'); if (!el) return;
-  const openJobs = ((jobsOf && jobsOf.jobs) || []).filter((j) => !isDone(j));
   el.innerHTML = `${saved ? savedBox() : ''}<h2>새 업무 등록</h2>
     ${seg('kind', KINDS, F.kind, 'big')}
     ${F.kind ? `<div class="f"><span class="lb">매장</span>
@@ -108,7 +116,7 @@ export function drawNew() {
       : `<div data-picker="new"></div><button type="button" class="link" data-do="unknown">매장을 모르겠어요</button>`}
     </div>` : '<p class="none">업무를 고르고, 매장을 고르고, 적으면 대화방에 올라가고 work에 업무로 등록돼요.</p>'}
     ${F.store && jobsOf ? jobsOf.err ? `<div class="err">${esc(jobsOf.err)}</div>` : !jobsOf.jobs ? '<div class="none">이 매장의 업무를 찾는 중이에요</div>'
-      : openJobs.length ? `<div class="f"><span class="lb">이 매장에 아직 안 끝난 업무 ${openJobs.length}건. 같은 일이면 여기에 이어서 적어 주세요.</span>${openJobs.map((j) => jobCard(j, 'new')).join('')}</div>` : '' : ''}
+      : jobsOf.jobs.length ? `<div class="f"><span class="lb">이 매장의 업무</span>${jobTabs(jobsOf.jobs, 'new')}</div>` : '' : ''}
     ${F.kind && (F.store || F.unknown) ? `${FORM[F.kind]()}
       ${F.unknown ? '' : `<div class="f"><span class="lb">전화한 분 (선택)</span><div class="two"><input type="text" data-f="contact" maxlength="40" placeholder="이름" aria-label="전화한 분 이름" value="${esc(F.contact)}"><input type="tel" data-f="phone" maxlength="30" placeholder="전화번호" aria-label="전화한 분 전화번호" value="${esc(F.phone)}"></div></div>`}
       <div class="f">${photoBtn('new')}${photoBox(F.photos, 'new')}</div>
@@ -122,7 +130,7 @@ const savedBox = () => `<div class="saved" role="status">${esc(saved.jobs[0].sto
 const jobsAt = (s) => api('?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name)).then((r) => { r.jobs.forEach((j) => cache.set(j.id, j)); return r.jobs; });
 
 async function loadJobsOf(s) {
-  const box = jobsOf = { id: s.id, jobs: null };
+  const box = jobsOf = { id: s.id, jobs: null }; doneTab.new = false;
   try { const l = await jobsAt(s); if (jobsOf === box) box.jobs = l; } catch (e) { box.jobs = []; box.err = '이 매장의 지난 업무를 보지 못했어요. 등록은 할 수 있어요'; }
   if (jobsOf === box) calm('paneNew');
 }
@@ -151,9 +159,9 @@ export function drawFind() {
   const el = $('paneFind'); if (!el) return;
   const l = find.jobs || [];
   el.innerHTML = `<h2>매장 찾아 이어 처리</h2>${find.store ? storeLine(find.store, 'unfind') : '<div data-picker="find"></div>'}
-    <div class="f"><span class="lb">${find.store ? '이 매장의 업무' : '최근 업무'}</span>${find.err ? `<div class="err">${esc(find.err)}</div>` : !find.jobs ? '<div class="none">찾는 중이에요</div>' : l.map((j) => jobCard(j, 'find')).join('') || '<div class="none">아직 업무가 없어요</div>'}</div>`;
+    <div class="f"><span class="lb">${find.store ? '이 매장의 업무' : '최근 업무'}</span>${find.err ? `<div class="err">${esc(find.err)}</div>` : !find.jobs ? '<div class="none">찾는 중이에요</div>' : l.length ? jobTabs(l, 'find') : '<div class="none">아직 업무가 없어요</div>'}</div>`;
   const p = el.querySelector('[data-picker]');
-  if (p) picker(p, '상호, 주소, 대표자, 사업자번호', (s) => { find = { store: s, jobs: null, err: '' }; drawFind(); loadFind(); });
+  if (p) picker(p, '상호, 주소, 대표자, 사업자번호', (s) => { find = { store: s, jobs: null, err: '' }; doneTab.find = false; drawFind(); loadFind(); });
 }
 export async function loadFind() {
   const box = find;
@@ -251,7 +259,7 @@ async function refresh(id) { try { putJob((await api('?job=' + encodeURIComponen
 // ── 업무 창 (대화방에서 누르면 열림) ─────────────────────────────────────
 let sheetId = '';
 export async function openJob(id) {
-  sheetId = id; const dlg = $('job'); drawSheet(); if (!dlg.open) dlg.showModal();
+  sheetId = id; const dlg = $('job'); drawSheet(); showDlg(dlg);
   try { putJob((await api('?job=' + encodeURIComponent(id))).job); calm('sheet'); hooks.changed(); } catch (e) { if (!cache.get(id)) $('sheet').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 function drawSheet() { if (!sheetId) return; const j = cache.get(sheetId); $('sheet').innerHTML = j ? jobCard(j, 'sheet') : '<div class="none">여는 중이에요</div>'; }
@@ -278,8 +286,9 @@ document.addEventListener('click', (e) => {
   }
   if (go === 'save') save(); else if (go === 'act') doAct();
   else if (go === 'unstore') { F.store = null; jobsOf = null; drawNew(); $('paneNew').querySelector('[data-picker] input').focus(); }
+  else if (go === 'jobtab') { doneTab[at] = !!v; if (open && open.at === at) open = null; (at === 'new' ? drawNew : drawFind)(); }
   else if (go === 'unknown') { F.unknown = true; drawNew(); } else if (go === 'known') { F.unknown = false; drawNew(); }
-  else if (go === 'unfind') { find = { store: null, jobs: null, err: '' }; drawFind(); loadFind(); $('paneFind').querySelector('input').focus(); }
+  else if (go === 'unfind') { find = { store: null, jobs: null, err: '' }; doneTab.find = false; drawFind(); loadFind(); $('paneFind').querySelector('input').focus(); }
   else if (go === 'additem') { if (F.items.length < 10) F.items.push({ type: ITEMS[0].type, qty: '', etcName: '' }); drawNew(); }
   else if (go === 'delitem') { F.items.splice(i, 1); drawNew(); }
   else if (go === 'addeq') { if (F.equip.length < 20) F.equip.push({ category: F.eqCat, name: F.eqQ.trim().slice(0, 80), condition: '', qty: '1' }); drawNew(); }

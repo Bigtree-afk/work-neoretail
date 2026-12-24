@@ -16,13 +16,28 @@ const dlg = () => $('idea');
 export function setupIdea(onSaved) {
   done = onSaved;
   $('ideaAdd').innerHTML = photoBtn('idea', '이미지 추가') + (canCapture ? '<button type="button" class="mini" id="ideaCap">화면 캡처</button>' : '');
-  $('ideaTip').textContent = canCapture ? '화면 캡처를 누르면 어느 화면을 찍을지 물어봐요. 캡처해 둔 이미지는 Ctrl+V로 붙여 넣어도 돼요.'
+  $('ideaTip').textContent = canCapture ? '제목을 끌면 창이 옮겨져요. 이 창을 띄운 채 메신저에서 찍을 화면을 연 다음 화면 캡처를 누르세요. 찍을 때 이 창은 잠깐 사라져요. 캡처해 둔 이미지는 Ctrl+V로 붙여 넣어도 돼요.'
     : '휴대폰에서는 화면을 먼저 캡처한 다음, 이미지 추가에서 골라 주세요.';
 }
 export function openIdea(text) {
   if (text && !$('ideaText').value.trim()) $('ideaText').value = text;
-  draw(); if (!dlg().open) dlg().showModal(); $('ideaText').focus();
+  draw(); show(); $('ideaText').focus();
 }
+// PC 에서는 뒤의 메신저를 그대로 쓸 수 있게 띄우고, 제목을 끌어 옮긴다. 휴대폰은 화면이 좁아 뒤를 막는다
+function show() { const d = dlg(); if (d.open) return; if (isPhone) d.showModal(); else { d.show(); if (pos) place(pos.x, pos.y); } }
+let pos = null;
+function place(x, y) {
+  const d = dlg(), w = d.offsetWidth;   // 제목과 닫기 버튼은 늘 화면 안에 남는다
+  pos = { x: Math.min(Math.max(x, 100 - w), innerWidth - 100), y: Math.min(Math.max(y, 0), Math.max(0, innerHeight - 48)) };
+  Object.assign(d.style, { left: pos.x + 'px', top: pos.y + 'px', right: 'auto', bottom: 'auto', margin: '0' });
+}
+$('ideaH').addEventListener('pointerdown', (e) => {
+  if (isPhone || e.button) return;
+  const h = e.currentTarget, r = dlg().getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const move = (m) => place(m.clientX - dx, m.clientY - dy), end = () => { h.removeEventListener('pointermove', move); };
+  e.preventDefault(); h.setPointerCapture(e.pointerId); h.addEventListener('pointermove', move); h.addEventListener('lostpointercapture', end, { once: true });
+});
+addEventListener('resize', () => { if (pos && dlg().open) place(pos.x, pos.y); });
 export function closeIdea() { if (dlg().open) dlg().close(); }
 
 function draw() {
@@ -59,7 +74,7 @@ async function capture() {
     openIdea(); await add([b]);
   } catch (e) {
     if (e.name !== 'NotAllowedError') I.err = '화면을 캡처하지 못했어요. 캡처한 이미지를 Ctrl+V로 붙여 넣어 주세요.';   // 취소는 오류가 아니다
-  } finally { if (stream) stream.getTracks().forEach((t) => t.stop()); if (!dlg().open) dlg().showModal(); draw(); }
+  } finally { if (stream) stream.getTracks().forEach((t) => t.stop()); show(); draw(); }
 }
 
 async function save() {
@@ -87,6 +102,7 @@ document.addEventListener('change', (e) => { if (e.target.dataset.ph === 'idea')
 document.addEventListener('input', (e) => { if (e.target.id === 'ideaText') $('ideaPw').hidden = !looksSecret(e.target.value); });
 document.addEventListener('paste', (e) => {
   if (!dlg().open || I.busy) return;
+  if (!dlg().contains(e.target) && e.target.closest('input,textarea')) return;   // 뒤의 다른 칸에 붙여 넣는 중
   const f = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => x.type.startsWith('image/'));
   if (f.length) { e.preventDefault(); add(f); }
 });

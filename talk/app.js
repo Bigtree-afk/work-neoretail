@@ -3,7 +3,7 @@
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
 import { ROOMS } from './job-rules.js';
-import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs } from './base.js';
+import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, drawAll, drawFind, drawNew, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
@@ -196,7 +196,7 @@ document.addEventListener('click', async (e) => {
   if (g) { go(g === 'rooms' ? '' : g); return; }
   if (r) { go('room-' + r); return; }
   if (o) { go('job-' + o); return; }
-  if (v) { $('viewImg').src = '/api/file?key=' + encodeURIComponent(v); $('viewer').showModal(); return; }
+  if (v) { $('viewImg').src = '/api/file?key=' + encodeURIComponent(v); showDlg($('viewer')); return; }
   if (unph === 'say') { D().photos.splice(Number(b.dataset.i), 1); drawDraft(); return; }
   if (b.id === 'back') { go(''); return; }
   if (b.id === 'jobX') { $('job').close(); return; }
@@ -222,7 +222,9 @@ const grow = () => { const t = $('box'); t.style.height = 'auto'; t.style.height
 $('box').addEventListener('input', () => { D().text = $('box').value; grow(); });
 $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isPhone) { e.preventDefault(); send(); } });
 $('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
-for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d)) $(d).close(); });
+for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d) && $(d).matches(':modal')) $(d).close(); });
+// 뒤를 막지 않고 띄운 창은 브라우저가 Esc 로 닫아 주지 않는다
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'job', 'idea'].map($).find((x) => x.open); if (d) d.close(); });
 $('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
 $('sayPic').innerHTML = photoBtn('say');
 setupIdea(() => { go('room-' + IDEA_ROOM); sync().then(() => { if (room === IDEA_ROOM) bottom(); }).catch(() => {}); });
