@@ -9,11 +9,13 @@ export async function mountView(el, api) {
   let doc;
   try { doc = await api.open(); } catch (e) { el.innerHTML = `<header><h1>견적서</h1></header><p class="err">${esc(e.message)}</p>`; return; }
   const f = doc.from, row = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
+  const part = (i) => { const p = (doc.parts || []).find((y) => y.at === i); return p ? `<li class="part"><b>${esc(p.name)}</b><span>소계 ${won(p.sum)}원</span></li>` : ''; };
   el.innerHTML = `<header><p>${esc(f.name)}</p><h1>견적서</h1><small>${dayText(doc.date)} · ${esc(doc.no)}</small></header>
     <p class="to">${esc(doc.to.name)} 귀중</p>${doc.to.person ? `<p>${esc(doc.to.person)} 님</p>` : ''}
     <div class="sum"><span>합계 금액<br><small>부가세 포함</small></span><b>${won(doc.total)}원</b></div>
+    ${doc.month ? `<div class="mon"><span>매달 내는 사용료<br><small>합계와 따로, 부가세 포함</small></span><b>${won(doc.month.total)}원</b></div>` : ''}
     <small>${dayText(doc.valid)}까지 유효한 견적이에요.</small>
-    <ul>${doc.items.map((x, i) => `<li class="${x.photo ? '' : 'np'}">${x.photo ? `<span class="pic" data-i="${i}"></span>` : ''}<div><b>${esc(x.name)}</b>${x.spec ? `<small>${esc(x.spec)}</small>` : ''}
+    <ul>${doc.items.map((x, i) => `${part(i)}<li class="${x.photo ? '' : 'np'}">${x.photo ? `<span class="pic" data-i="${i}"></span>` : ''}<div><b>${esc(x.name)}</b>${x.spec ? `<small>${esc(x.spec)}</small>` : ''}
       <div class="p"><span>${x.price ? won(x.price) + '원' : '무상'} × ${won(x.qty)}</span><strong>${won(x.price * x.qty)}원</strong></div></div></li>`).join('')}</ul>
     <dl class="tot"><div><dt>공급가액</dt><dd>${won(doc.supply)}원</dd></div><div><dt>부가세 (10%)</dt><dd>${won(doc.vat)}원</dd></div><div><dt>합계</dt><dd>${won(doc.total)}원</dd></div></dl>
     ${doc.memo ? `<h2>비고</h2><p class="memo">${esc(doc.memo)}</p>` : ''}

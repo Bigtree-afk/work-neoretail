@@ -1,7 +1,7 @@
 /**
  * 📄 견적서 API — 로그인한 직원만 (2026-12-24). 화면은 quote/editor.js, 규칙은 quote/core.js
  *
- *   GET  /api/quotes            → { list, items, presets, suppliers, templates, admin }
+ *   GET  /api/quotes            → { list, items, presets, suppliers, templates, guide, admin }
  *   GET  /api/quotes?id=<id>    → { quote, version, link, contract }
  *   GET  /api/quotes?job=<업무 번호> → { quotes:[{ id, no, to, total, valid, state, saved_at, linked, sent_at, sent_how, expired, contract, open }] } 새것부터
  *        state: '작성 중' | '링크 만듦' | '보냄' | '기간 지남' | '계약서 작성'. 보냄은 직원이 보내기·복사·저장을 누른 때다 (고객이 받았는지는 모른다)
@@ -14,11 +14,11 @@
  *   POST { op:'unlink', id }             → 링크를 끊는다 (그 주소는 다시 살아나지 않는다)
  *   POST { op:'remove', id }             → 목록에서 빼고 링크도 끊는다 (자료는 남는다)
  *   POST { op:'contract', id, contract:{ tpl, values } } → 이 견적의 계약서에 적은 값 저장
- *   POST { op:'settings', suppliers?, templates? }       → 견적 내는 회사, 계약서 양식. 관리자만
+ *   POST { op:'settings', suppliers?, templates?, guide? } → 견적 내는 회사, 계약서 양식, 장비별 대략 가격. 관리자만
  */
 import { ADMIN_EMAILS } from '../_shared/auth.js';
 import { ensureQuotes, itemList, json, newToken, parse, productPhoto } from '../_shared/quotes.js';
-import { cleanFrom, cleanQuote, endOfDay, live, missing, publicDoc, today, totals } from '../../quote/core.js';
+import { cleanFrom, cleanGuide, cleanQuote, endOfDay, live, missing, ordered, publicDoc, today, totals } from '../../quote/core.js';
 
 const isAdmin = (email) => ADMIN_EMAILS.includes(String(email || '').toLowerCase());
 const linkOf = (r) => (r.token ? { token: r.token, until: r.until, stale: r.pub_version !== r.version } : null);
@@ -85,6 +85,7 @@ export async function onRequestPost({ request, env, data }) {
     if (!isAdmin(email)) return oops(403, 'admin_only', '회사 정보와 계약서 양식은 관리자만 고칠 수 있어요');
     const put = (k, v) => db.prepare(`INSERT INTO quote_settings (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(k, JSON.stringify(v)).run();
     if (Array.isArray(p.suppliers)) await put('suppliers', p.suppliers.slice(0, 10).map(cleanFrom).filter((f) => f.name));
+    if (Array.isArray(p.guide)) await put('guide', cleanGuide(p.guide));
     if (Array.isArray(p.templates)) await put('templates', p.templates.slice(0, 10).map((t) => String(t || '').slice(0, 60_000)).filter((t) => t.trim()));
     return json({ ok: true, ...(await settings(db)) });
   }
@@ -115,7 +116,7 @@ export async function onRequestPost({ request, env, data }) {
     const keys = new Map();
     for (const pid of new Set(live(q).map((x) => x.photo).filter(Boolean))) { const ph = await productPhoto(db, pid); if (ph && ph.out) keys.set(pid, ph.key); }
     const r = await db.prepare(`UPDATE quotes SET token = COALESCE(token, ?3), pub = ?4, pub_photos = ?5, pub_version = version, until = ?6 WHERE id = ?1 AND version = ?2 AND removed = 0 RETURNING *`)
-      .bind(id, cur.version, newToken(), JSON.stringify(publicDoc(q, (x) => keys.has(x))), JSON.stringify(live(q).map((x) => keys.get(x.photo) || null)), endOfDay(q.valid)).first();
+      .bind(id, cur.version, newToken(), JSON.stringify(publicDoc(q, (x) => keys.has(x))), JSON.stringify(ordered(q).map((x) => keys.get(x.photo) || null)), endOfDay(q.valid)).first();
     return r ? json(full(r)) : BUSY();
   }
   return oops(400, 'bad_request', '알 수 없는 요청이에요');
@@ -126,7 +127,7 @@ async function presetList(db) {
 }
 
 async function settings(db) {
-  const o = { suppliers: [], templates: [] };
+  const o = { suppliers: [], templates: [], guide: [] };
   for (const r of (await db.prepare(`SELECT k, v FROM quote_settings`).all()).results || []) if (r.k in o) o[r.k] = parse(r.v) || [];
   return o;
 }

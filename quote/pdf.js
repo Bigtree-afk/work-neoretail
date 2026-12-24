@@ -72,13 +72,16 @@ export function drawPages(doc, photos = []) {
   text('합계 금액', M + 16, y + 26, { px: 11, bold: true });
   text(`일금 ${hangul(doc.total)}원정, 부가세 포함`, M + 16, y + 44, { px: 9.5, color: SUB });
   text(won(doc.total), W - M - 32, y + 40, { px: 27, bold: true, right: true }); text('원', W - M - 16, y + 39, { px: 12, bold: true, right: true });
+  if (doc.month) { y += 60; c.strokeStyle = CREAM; c.lineWidth = 1.4; c.strokeRect(M + 0.7, y + 0.7, W - 2 * M - 1.4, 27); text('매달 내는 사용료 (합계와 따로, 부가세 포함)', M + 16, y + 18, { px: 10, color: SUB }); text(won(doc.month.total) + '원', W - M - 16, y + 18, { px: 12, bold: true, right: true }); y -= 28; }
   y += 80; head();
 
   doc.items.forEach((x, i) => {
     const pic = pics && x.photo && photos[i], w = X.qty - 34 - X.name;
     const n = wrap(x.name || '품목 이름', w, 11, true, 3), s = x.spec ? wrap(x.spec, w, 9.5, false, 4) : [];
     const th = n.length * 14.5 + s.length * 12.5, h = Math.max(pic ? PIC + 9 : 30, th + 14);
-    if (y + h > H - M - 22) { page(); head(); }
+    const part = (doc.parts || []).find((p) => p.at === i);
+    if (y + h + (part ? 24 : 0) > H - M - 22) { page(); head(); }
+    if (part) { c.fillStyle = CREAM; c.fillRect(M, y, W - 2 * M, 24); text(part.name, M + 4, y + 16, { px: 10.5, bold: true }); text(`소계 ${won(part.sum)}`, X.sum, y + 16, { px: 10, color: SUB, right: true }); y += 24; }
     if (pic) { const k = Math.min(PIC / pic.width, PIC / pic.height, 4), pw = pic.width * k, ph = pic.height * k; c.drawImage(pic, M + 3 + (PIC - pw) / 2, y + (h - ph) / 2, pw, ph); }
     let ty = y + (h - th) / 2 + 11;
     n.forEach((l) => { text(l, X.name, ty, { px: 11, bold: true }); ty += 14.5; });
@@ -91,7 +94,7 @@ export function drawPages(doc, photos = []) {
   });
 
   // 끝: 왼쪽에 비고, 오른쪽에 합계. 비고가 길면 다음 쪽으로 이어진다
-  if (y + 82 > H - M - 14) page();
+  if (y + (doc.month ? 104 : 82) > H - M - 14) page();
   y += 22; const from = y;
   if (doc.memo) {
     text('비고', M, y, { px: 11, bold: true }); c.fillStyle = GOLD; c.fillRect(M, y + 5, 22, 2);
@@ -100,6 +103,7 @@ export function drawPages(doc, photos = []) {
     if (b) { rule(y - 7, INK, 1.2, X.qty - 32); y += 11; }
     text(k, X.qty - 32, y, { px: b ? 11.5 : 10.5, bold: b, color: b ? INK : SUB }); text(won(v) + '원', X.sum, y, { px: b ? 12.5 : 10.5, bold: b, right: true }); y += 17;
   }
+  if (doc.month) { y += 5; text('매달 사용료', X.qty - 32, y, { px: 10.5, color: SUB }); text(won(doc.month.total) + '원', X.sum, y, { px: 10.5, bold: true, right: true }); }
   y = from + 22;
   for (const l of doc.memo ? wrap(doc.memo, X.qty - 32 - M - 26, 10, false) : []) { if (y > H - M - 14) { page(); y += 10; } text(l, M, y, { px: 10 }); y += 14.5; }
   pages.forEach((el, i) => { c = el.getContext('2d'); text(`${doc.from.name ? doc.from.name + '   ' : ''}${i + 1} / ${pages.length}`, W / 2, H - 24, { px: 8.5, color: SUB, center: true }); });
