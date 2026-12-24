@@ -1,0 +1,223 @@
+/**
+ * 💬 업무 메신저 API (2026-12-23) — 화면 /talk/, 규칙 talk/job-rules.js, 공용 functions/_shared/talk.js
+ *
+ *   GET  /api/talk                 처음 열 때: { on, me, staff, rooms, vapid, last }
+ *   GET  /api/talk?after=<글번호>   새 글만: { last, msgs, jobs, unread }   (몇 초마다 부른다. 새 글이 없으면 { last })
+ *   GET  /api/talk?room=as&before= 방의 글 40개씩: { msgs, jobs }
+ *   GET  /api/talk?storeId=&name=  그 매장의 업무    ·  ?recent=1 최근 업무  ·  ?job=<id> 업무 하나
+ *   POST /api/talk { op, rid, … }
+ *     create 업무 등록 · act 업무에 이어 적기 · say 글 쓰기 · del 내 글 지우기 · read 읽음
+ *     sub/unsub 이 기기 알림 켜기·끄기 · mute 방 알림 끄기 · test 알림 시험 · pair 휴대폰 연결 번호 · confirm 설치 확인 링크 만들기
+ *
+ * 저장한 직원 이름은 로그인 계정에서 정한다. 글에 적힌 비밀번호는 저장하기 전에 가린다(line-text.js).
+ * LINE 이나 문자로 보내는 것은 없다. 설치 확인 문자는 직원이 자기 휴대폰에서 보낸다.
+ */
+import { maskSecrets } from '../_shared/line-text.js';
+import { okEndpoint, okKeys } from '../_shared/webpush.js';
+import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
+import { ROOMS, RegError, buildJobs, isPhotoKey, isRid, jobSort, kindOf, kstDay, storeKey, titleOf, whoOf } from '../../talk/job-rules.js';
+
+const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
+const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos, at FROM talk_messages`;
+const jobsIn = (r) => (r.results || []).map((x) => parse(x.data)).filter((j) => j && j.id && kindOf(j)).sort(jobSort);
+const roomUrl = (room, jobId) => '/talk/#' + (jobId ? 'job-' + jobId : 'room-' + room);
+
+async function withJobs(db, me, rows) {
+  const msgs = rows.map(({ email, photos, ...m }) => ({ ...m, mine: email === me.email, photos: parse(photos) || [] }));
+  const ids = [...new Set(msgs.map((m) => m.jobId).filter(Boolean))];
+  const jobs = ids.length ? (await db.prepare(`SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)).all()).results.map((x) => parse(x.data)).filter(Boolean) : [];
+  return { msgs, jobs };
+}
+async function unreadOf(db, email) {
+  const r = await db.prepare(
+    `SELECT m.room, count(*) AS n FROM talk_messages m LEFT JOIN talk_reads r ON r.email = ?1 AND r.room = m.room
+      WHERE m.id > COALESCE(r.last_id, 0) AND m.email <> ?1 AND m.kind <> 'gone' AND m.at > ?2 GROUP BY m.room`).bind(email, Date.now() - 30 * DAY).all();
+  return Object.fromEntries((r.results || []).map((x) => [x.room, x.n]));
+}
+
+/**
+ * 기존 work 화면·LINE 에서 들어온 새 업무도 방에 한 줄로 보인다.
+ * 새 업무 번호는 DB 가 talk_new 에 쌓아 둔다. 여러 명이 동시에 불러도 rid 가 같아 한 줄만 들어간다.
+ */
+async function bridge(ctx, me) {
+  const db = ctx.env.JOBS_DB;
+  const rows = (await db.prepare(`SELECT q.n, j.data FROM talk_new q LEFT JOIN jobs j ON j.id = q.job_id ORDER BY q.n LIMIT 30`).all()).results || [];
+  if (!rows.length) return;
+  const add = rows.map((x) => parse(x.data)).filter((j) => j && j.id && j.regVia !== 'talk' && kindOf(j));
+  const stm = add.map((j) => {
+    const root = (Array.isArray(j.thread) ? j.thread : []).find((e) => e && e.text);
+    return msgStmt(db, { rid: 'work-' + j.id, room: kindOf(j), kind: 'job', email: '', author: j.createdBy || (root && root.author) || 'work', text: maskSecrets(String((root && root.text) || j.asRequest || j.notes || titleOf(j)).slice(0, 2000)), jobId: j.id, at: Date.now() });
+  });
+  const res = await db.batch([...stm, db.prepare(`DELETE FROM talk_new WHERE n <= ?1`).bind(rows[rows.length - 1].n)]);
+  add.forEach((j, i) => {
+    // LINE 에서 온 업무는 LINE 알림이 이미 갔으므로 휴대폰 알림은 보내지 않는다
+    if ((res[i].results || []).length && !j.lineRaw) ctx.waitUntil(notify(ctx.env, me.mode, { room: kindOf(j), from: '', title: (j.storeName || '매장 확인 필요') + ' · ' + ROOMS[kindOf(j)], body: titleOf(j), tag: 'job-' + j.id, url: roomUrl('', j.id) }));
+  });
+}
+
+export async function onRequestGet(ctx) {
+  const { request, env, data } = ctx, me = await staffOf(env, data);
+  if (me.res) return me.res;
+  const q = new URL(request.url).searchParams, db = env.JOBS_DB;
+
+  if (q.has('after')) {
+    const after = Number(q.get('after')) || 0;
+    await bridge(ctx, me);
+    const rows = (await db.prepare(`${MSG} WHERE id > ?1 ORDER BY id LIMIT 200`).bind(after).all()).results || [];
+    if (!rows.length) return json({ last: after });
+    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email) });
+  }
+  const room = q.get('room');
+  if (room) {
+    if (!ROOMS[room]) return json({ error: 'bad_request' }, 400);
+    const before = Number(q.get('before')) || Number.MAX_SAFE_INTEGER;
+    const rows = (await db.prepare(`${MSG} WHERE room = ?1 AND id < ?2 AND kind <> 'gone' ORDER BY id DESC LIMIT ?3`).bind(room, before, PAGE).all()).results || [];
+    return json({ ...(await withJobs(db, me, rows.reverse())), more: rows.length === PAGE });
+  }
+  if (q.get('job')) {
+    const r = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(q.get('job').slice(0, 120)).first();
+    return r ? json({ job: parse(r.data) }) : json({ error: 'deleted', message: '삭제된 업무예요' }, 410);
+  }
+  const storeId = String(q.get('storeId') || '').slice(0, 80), name = String(q.get('name') || '').slice(0, 100);
+  if (storeId || name) {
+    // 매장 id 가 같은 것 + id 없이 이름만 같은 옛 기록 (이름은 법인 표기를 남긴 식별 키로 비교)
+    return json({ jobs: jobsIn(await db.prepare(
+      `SELECT data FROM jobs
+        WHERE (?1 <> '' AND json_extract(data, '$.storeId') = ?1)
+           OR (?2 <> '' AND COALESCE(json_extract(data, '$.storeId'), '') = ''
+               AND lower(replace(COALESCE(json_extract(data, '$.storeName'), json_extract(data, '$.store'), ''), ' ', '')) = ?2)
+        ORDER BY rowid DESC LIMIT 60`).bind(storeId, storeKey(name)).all()) });
+  }
+  if (q.get('recent')) return json({ jobs: jobsIn(await db.prepare(`SELECT data FROM jobs ORDER BY rowid DESC LIMIT 150`).all()) });
+
+  await bridge(ctx, me);
+  const [last, prev, mute] = await db.batch([
+    db.prepare(`SELECT COALESCE(max(id), 0) AS n FROM talk_messages`),
+    db.prepare(`${MSG} WHERE id IN (SELECT max(id) FROM talk_messages WHERE kind <> 'gone' GROUP BY room)`),
+    db.prepare(`SELECT room FROM talk_mute WHERE email = ?1`).bind(me.email),
+  ]);
+  const unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
+  return json({
+    on: true, me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub,
+    rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
+  });
+}
+
+export async function onRequestPost(ctx) {
+  const { request, env, data } = ctx, me = await staffOf(env, data);
+  if (me.off) return json({ error: 'off', message: '업무 메신저가 꺼져 있어요' }, 403);
+  if (me.res) return me.res;
+  // 다른 사이트가 폼으로 흉내 낸 요청은 이 형식을 보낼 수 없다
+  if (!/^application\/json\b/i.test(request.headers.get('content-type') || '')) return json({ error: 'bad_request' }, 415);
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) return json({ error: 'too_big', message: '글이 너무 길어요' }, 413);
+  const p = parse(raw), f = p && Object.hasOwn(OPS, p.op) && OPS[p.op];
+  if (!f || (['create', 'act', 'say'].includes(p.op) && !isRid(p.rid))) return json({ error: 'bad_request', message: '요청을 읽지 못했어요' }, 400);
+  if (typeof p.text === 'string') p.text = maskSecrets(p.text);
+  try { return await f(ctx, me, p, env.JOBS_DB); } catch (e) { return failed(e); }
+}
+
+const roomOf = (r) => { if (!ROOMS[r]) throw new RegError('bad_request', '방을 다시 골라 주세요'); return r; };
+const mailOf = (me, name) => me.people.filter((u) => u.name && u.name === name).map((u) => u.email);
+
+const OPS = {
+  async create(ctx, me, p, db) {
+    const now = Date.now(), jobs = buildJobs(p, me.name, now), ids = JSON.stringify(jobs.map((j) => j.id)), n = jobs.length;
+    // 묶음 하나로 저장 → 품목이 여러 개여도, 업무와 글도, 전부 들어가거나 전부 안 들어간다
+    const res = await db.batch([
+      ...jobs.map((j) => db.prepare(
+        `INSERT INTO jobs (id, data, mtime, version, saved_at)
+           SELECT ?1, ?2, ?3, 1, ?3 WHERE NOT EXISTS (SELECT 1 FROM deleted_jobs WHERE id = ?1)
+         ON CONFLICT(id) DO NOTHING RETURNING id`).bind(j.id, JSON.stringify(j), now)),
+      ...jobs.map((j, i) => msgStmt(db, { rid: p.rid + (i ? '-' + i : ''), room: kindOf(j), kind: 'job', email: me.email, author: me.name, text: j.thread[0].text, jobId: j.id, photos: i ? [] : (j.thread[0].attachments || []).map((a) => a.key), at: now }, { id: j.id, data: JSON.stringify(j) })),
+      db.prepare(`SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?1))`).bind(ids),
+    ]);
+    const saved = (res[n * 2].results || []).map((x) => parse(x.data)).filter(Boolean), fresh = res.slice(0, n).some((r) => (r.results || []).length);
+    if (!saved.length) throw new RegError('deleted', '이미 삭제된 업무예요', 410);
+    if (fresh) {
+      const j = saved[0], room = kindOf(j);
+      ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: me.name + ': ' + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
+    }
+    return json({ ok: true, jobs: saved, dup: !fresh });
+  },
+
+  async act(ctx, me, p, db) {
+    if (p.action === 'installed' || p.action === 'trouble' || p.action === 'ask') throw new RegError('bad_request', '알 수 없는 처리예요');
+    const r = await actOnJob(db, p, me.name, me.email);
+    if (!r.dup) ctx.waitUntil(notify(ctx.env, me.mode, { room: r.room, from: me.email, title: r.job.storeName + ' · ' + ROOMS[r.room], body: me.name + ': ' + r.text, tag: 'job-' + r.job.id, url: roomUrl(r.room, r.job.id), must: p.action === 'assign' ? mailOf(me, whoOf(r.job)) : [] }));
+    return json({ ok: true, job: r.job, dup: r.dup });
+  },
+
+  async say(ctx, me, p, db) {
+    const room = roomOf(p.room), text = String(p.text || '').replace(/\u0000/g, '').trim().slice(0, 2000), photos = (Array.isArray(p.photos) ? p.photos : []).filter(isPhotoKey).slice(0, 10);
+    if (!text && !photos.length) throw new RegError('need_text', '내용을 적어 주세요');
+    const r = await msgStmt(db, { rid: p.rid, room, kind: 'text', email: me.email, author: me.name, text, photos, at: Date.now() }).all(), fresh = ((r.results || [])[0] || {}).id;
+    if (fresh) ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: ROOMS[room], body: me.name + ': ' + (text || '사진 ' + photos.length + '장'), tag: 'room-' + room, url: roomUrl(room) }));
+    const id = fresh || ((await db.prepare(`SELECT id FROM talk_messages WHERE rid = ?1 AND email = ?2`).bind(p.rid, me.email).first()) || {}).id;
+    if (!id) throw new RegError('deleted', '이미 지운 글이에요', 410);
+    return json({ ok: true, id, dup: !fresh });
+  },
+
+  /** 내 글만. 업무 글은 지울 수 없다 (업무 기록이라서) */
+  async del(ctx, me, p, db) {
+    const id = Number(p.id) || 0;
+    const r = await db.prepare(`DELETE FROM talk_messages WHERE id = ?1 AND email = ?2 AND kind = 'text' RETURNING room`).bind(id, me.email).all();
+    if (!(r.results || []).length) throw new RegError('not_mine', '내가 쓴 글만 지울 수 있어요', 403);
+    // 다른 사람 화면에서도 사라지게 "지움" 한 줄을 남긴다 (내용은 없음)
+    await msgStmt(db, { rid: 'gone-' + id, room: r.results[0].room, kind: 'gone', email: me.email, author: '', text: String(id), at: Date.now() }).all();
+    return json({ ok: true });
+  },
+
+  async read(ctx, me, p, db) {
+    await db.prepare(`INSERT INTO talk_reads (email, room, last_id) VALUES (?1, ?2, ?3) ON CONFLICT(email, room) DO UPDATE SET last_id = max(last_id, excluded.last_id)`).bind(me.email, roomOf(p.room), Number(p.id) || 0).run();
+    return json({ ok: true });
+  },
+
+  async sub(ctx, me, p, db) {
+    const s = p.sub || {}, k = s.keys || {};
+    if (!okEndpoint(s.endpoint) || !okKeys(k.p256dh, k.auth)) throw new RegError('bad_request', '이 브라우저에서는 알림을 켤 수 없어요');
+    // 한 휴대폰을 다른 직원이 이어 쓰면 알림도 새 직원에게 간다
+    await db.prepare(`INSERT INTO talk_push (endpoint, email, p256dh, auth, label, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(endpoint) DO UPDATE SET email = excluded.email, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label`)
+      .bind(s.endpoint, me.email, k.p256dh, k.auth, String(p.label || '').slice(0, 40), Date.now()).run();
+    return json({ ok: true });
+  },
+  async unsub(ctx, me, p, db) { await db.prepare(`DELETE FROM talk_push WHERE endpoint = ?1`).bind(String(p.endpoint || '')).run(); return json({ ok: true }); },
+  async mute(ctx, me, p, db) {
+    const room = roomOf(p.room);
+    await (p.on ? db.prepare(`INSERT INTO talk_mute (email, room) VALUES (?1, ?2) ON CONFLICT DO NOTHING`) : db.prepare(`DELETE FROM talk_mute WHERE email = ?1 AND room = ?2`)).bind(me.email, room).run();
+    return json({ ok: true });
+  },
+  async test(ctx, me, p, db) {
+    const s = await db.prepare(`SELECT endpoint, email, p256dh, auth FROM talk_push WHERE endpoint = ?1 AND email = ?2`).bind(String(p.endpoint || ''), me.email).first();
+    if (!s) throw new RegError('no_sub', '이 기기의 알림을 먼저 켜 주세요', 409);
+    const { sendPush } = await import('../_shared/webpush.js');
+    const r = await sendPush(s, { title: '업무 메신저', body: '알림이 잘 와요', tag: 'test', url: '/talk/' }, await vapidOf(db));
+    if (r === 'gone') await db.prepare(`DELETE FROM talk_push WHERE endpoint = ?1`).bind(s.endpoint).run();
+    if (r !== 'ok') throw new RegError('push_failed', '알림을 보내지 못했어요. 알림을 껐다가 다시 켜 주세요', 502);
+    return json({ ok: true });
+  },
+
+  /** 휴대폰 앱에 넣을 연결 번호 (5분, 한 번). 로그인된 화면에서만 만들 수 있다 → functions/api/auth/pair.js */
+  async pair(ctx, me, p, db) {
+    const abc = '23456789ABCDEFGHJKMNPQRSTUVWXYZ', code = [...crypto.getRandomValues(new Uint8Array(32))].filter((b) => b < 248).slice(0, 8).map((b) => abc[b % 31]).join('');
+    const now = Date.now();
+    await db.batch([
+      db.prepare(`DELETE FROM talk_pair WHERE email = ?1 OR expires < ?2`).bind(me.email, now),
+      db.prepare(`INSERT INTO talk_pair (hash, email, expires) VALUES (?1, ?2, ?3)`).bind(await sha('pair:' + code), me.email, now + 5 * 60e3),
+    ]);
+    return json({ ok: true, code });
+  },
+
+  /** 설치 확인 링크 (14일). 새로 만들면 같은 업무의 앞 링크는 못 쓴다 */
+  async confirm(ctx, me, p, db) {
+    const token = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join(''), hash = await sha('ok:' + token), now = Date.now();
+    const r = await actOnJob(db, { rid: p.rid, jobId: p.jobId, action: 'ask' }, me.name, me.email, (job, d) => [
+      db.prepare(`DELETE FROM talk_confirms WHERE job_id = ?1 AND done_at IS NULL AND EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND data = ?2)`).bind(job.id, d),
+      db.prepare(`INSERT INTO talk_confirms (hash, job_id, asked_by, asked_email, created_at, expires) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2 AND data = ?7)`)
+        .bind(hash, job.id, me.name, me.email, now, now + 14 * DAY, d),
+    ]);
+    if (r.dup) throw new RegError('again', '링크를 다시 만들어 주세요', 409);
+    return json({ ok: true, job: r.job, url: new URL('/ok/#' + token, ctx.request.url).toString(), until: kstDay(now + 14 * DAY) });
+  },
+};
