@@ -14,7 +14,9 @@
 
   // ── localStorage 키 ──
   const DOCS_LS = 'ns_eap_docs';
-  const DOCS_ETAG = 'ns_eap_docs_etag';
+  // '2' — 예전 코드는 저장에 실패해도 ETag 를 남겼다. 그 ETag 를 다시 쓰면 304(변경 없음)만 받아 옛 사본에 갇히므로 버린다 (2026-12-24)
+  const DOCS_ETAG = 'ns_eap_docs_etag2';
+  try { localStorage.removeItem('ns_eap_docs_etag'); } catch (_) {}
   const CFG_LS = 'ns_eap_cfg';
   const DEL_LS = 'ns_eap_deleted';
 
