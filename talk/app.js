@@ -301,7 +301,7 @@ let started = false;
 async function boot() {
   let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
   if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
-  S.me = r.me; S.staff = r.staff; S.docs = r.docs !== undefined; document.querySelectorAll('[data-go=docs]').forEach((b) => { b.hidden = !S.docs; }); setCount(r.docs || 0); rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
+  S.me = r.me; S.staff = r.staff; S.links = r.links || {}; S.docs = r.docs !== undefined; document.querySelectorAll('[data-go=docs]').forEach((b) => { b.hidden = !S.docs; }); setCount(r.docs || 0); rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
   gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
   if (started) return; started = true;
   setInterval(recheck, 15e3);

@@ -19,7 +19,7 @@ import { runQwen } from '../_shared/qwen.js';
 import { okEndpoint, okKeys } from '../_shared/webpush.js';
 import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
 import { docsOn, seedDocs, turnCount } from '../_shared/talk-docs.js';
-import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isDone, isPhotoKey, isRid, jobSort, kindOf, kstDay, openRoots, readAi, reportSteps, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
+import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isDone, isPhotoKey, isRid, jobSort, kindOf, kstDay, openRoots, quoteDraft, readAi, reportSteps, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
 
 const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
 const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos, at FROM talk_messages`;
@@ -80,6 +80,9 @@ async function bridge(ctx, me) {
   });
 }
 
+/** 견적서·제안서 화면의 주소 (wrangler.toml TALK_QUOTE, TALK_OFFER). 비어 있으면 업무 카드에 단추가 나오지 않는다 */
+const linksOf = (env) => Object.fromEntries([['quote', env.TALK_QUOTE], ['offer', env.TALK_OFFER]].filter(([, u]) => /^\/[a-z][a-z0-9/_-]*$/.test(String(u || ''))));
+
 export async function onRequestGet(ctx) {
   const { request, env, data } = ctx, me = await staffOf(env, data);
   if (me.res) return me.res;
@@ -104,6 +107,11 @@ export async function onRequestGet(ctx) {
     const r = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(q.get('job').slice(0, 120)).first();
     return r ? json({ job: parse(r.data) }) : json({ error: 'deleted', message: '삭제된 업무예요' }, 410);
   }
+  if (q.get('quote')) {   // 견적서·제안서 화면이 주소의 #job= 번호로 매장과 요청 글을 받아 간다
+    const r = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(q.get('quote').slice(0, 120)).first(), j = r && parse(r.data);
+    if (!j) return json({ error: 'deleted', message: '삭제된 업무예요' }, 410);
+    return kindOf(j) === 'quote' ? json({ draft: quoteDraft(j) }) : json({ error: 'bad_request', message: '견적·제안 업무가 아니에요' }, 400);
+  }
   const storeId = String(q.get('storeId') || '').slice(0, 80), name = String(q.get('name') || '').slice(0, 100);
   if (storeId || name) {
     // 매장 id 가 같은 것 + id 없이 이름만 같은 옛 기록 (이름은 법인 표기를 남긴 식별 키로 비교)
@@ -126,7 +134,7 @@ export async function onRequestGet(ctx) {
   ]);
   const left = await leftOf(db), unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
   return json({
-    on: true, ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}), me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
+    on: true, links: linksOf(env), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}), me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
     rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, left: left[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
   });
 }

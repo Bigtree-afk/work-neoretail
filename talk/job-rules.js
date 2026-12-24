@@ -20,8 +20,12 @@ export const BIG = {
   close: { name: '종료', lc: 'churn', category: 'churn', subs: { shut: ['폐업', '폐업'], cancel: ['계약 해지', '해지'], remove: ['장비 철수', '이탈/장비철수'] } },
   stock: { name: '재고조사', lc: '', category: 'stocktake', subs: {} },
   support: { name: '매장 지원', lc: '', category: 'support', subs: { teach: ['사용 교육', '매장지원/교육'], report: ['매출 자료 요청', '매장지원/매출자료'] } },
+  quote: { name: '견적·제안', lc: '', category: 'quote', subs: { quote: ['견적', '견적제안/견적'], offer: ['제안', '견적제안/제안'] } },
 };
 export const AS_OUT = { free: '무상 AS', paid: '유상 AS', sale: '고장으로 인한 장비 판매' };
+/** 견적·제안은 보냄 → (유효기간이 지나면) 만료 → 계약으로 한 업무에서 따라간다. 계약하거나 안 하기로 하면 끝난다 */
+export const QUOTE_OUT = { won: '계약함', lost: '계약 안 함' };
+export const VALID_DAYS = 15;   // 유효기간 기본값. 견적서 화면(quote/core.js)과 같다
 export const STAGES = ['상담', '일정', '조사', '인건비 정산', '수금'];   // 재고조사 순서
 /** 모든 업무에 따로 적는 할 일. 출고가 있으면 출고·설치 확인 버튼이 나온다 */
 export const TODO = { ship: '출고', visit: '방문 설치', remote: '원격', pickup: '회수', paper: '서류' };
@@ -176,16 +180,25 @@ export const todoOf = (j) => (Array.isArray(j && j.todo) ? j.todo.filter((t) => 
 /** 장비를 내보내는 업무인가 (출고·직배·설치 확인을 쓴다) */
 export const canShip = (j) => kindOf(j) === 'equip' || (kindOf(j) !== 'supplies' && todoOf(j).includes('ship'));
 export const costOf = (j) => (kindOf(j) === 'supplies' ? j.supplyMode : j.cost) || '';
+/** 유효기간이 지난 견적인가. 마지막 날까지는 쓸 수 있다 */
+export const quoteOver = (j, now = Date.now()) => kindOf(j) === 'quote' && !isDone(j) && !!j.validUntil && j.validUntil < kstDay(now);
+export const validFrom = (day) => kstDay(Date.parse(day + 'T00:00:00Z') + VALID_DAYS * 864e5);
+/** '1/23까지 · 1,200,000원' (보내기 전이면 빈 글) */
+export const quoteText = (j) => (kindOf(j) === 'quote' && j.quoteSentAt ? [mdLabel(j.quoteSentDate) + ' 보냄', '유효기간 ' + mdLabel(j.validUntil) + '까지', j.quoteAmount && Number(j.quoteAmount).toLocaleString('ko-KR') + '원'].filter(Boolean).join(' · ') : '');
+/** 견적서·제안서 화면에 넘길 내용. 전화번호나 처리 기록은 넣지 않는다 */
+export const quoteDraft = (j) => ({ jobId: j.id, sub: j.sub || 'quote', storeId: j.storeId || '', storeName: j.storeId || !j.unregistered || j.storeName !== '매장 확인 필요' ? j.storeName || '' : '', text: j.notes || '', items: (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map((e) => ({ productId: e.productId || '', name: e.name, qty: qtyNum(e.qty) })) });
 export const subName = (j) => { const k = kindOf(j); if (k === 'as') return AS_OUT[j.asOutcome] || ''; const x = BIG[k] && BIG[k].subs[j.sub]; return x ? x[0] : ''; };
 /** Qwen 이 등록해 아직 사람이 확인하지 않은 업무 */
 export const needsCheck = (j) => !!(j && j.aiCheck && !j.checkedAt) && !isDone(j);
 
 /** 화면에 보일 단계 이름 */
 export function stageOf(j) {
-  if (isDone(j)) return '완료';
+  if (isDone(j)) return (kindOf(j) === 'quote' && QUOTE_OUT[j.quoteOutcome]) || '완료';
+  if (quoteOver(j)) return '만료';
   const kids = normThread(j).filter((e) => e.parentId != null), k = kindOf(j);
   if (kids.length && kids[kids.length - 1].regStep === 'more') return '추가 작업 필요';
   if (k === 'stock') return STAGES[stageNo(j)];
+  if (k === 'quote' && j.quoteSentAt) return '보냄';
   if (k === 'supplies') return j.regPrepAt ? '발송 준비' : '요청';
   if (canShip(j) && (k === 'equip' || k === 'sale' || j.shippedAt)) return j.installOkAt ? '설치 확인됨' : j.installAskedAt ? '설치 확인 대기' : j.shippedAt ? '출고함' : j.regPrepAt ? '출고 준비' : isDirect(j) && j.scheduleDate ? '일정 잡힘' : isDirect(j) && whoOf(j) ? '담당 정함' : '요청';
   if (kids.some((e) => e.status === '진행' && !e.regStep)) return '처리 중';
@@ -302,11 +315,13 @@ const cleanEquip = (list, ai) => (Array.isArray(list) ? list : []).map((e) => ({
 const cleanTodo = (l) => Object.keys(TODO).filter((t) => Array.isArray(l) && l.includes(t));
 /** 종류마다 다른 칸. 확인하면서 종류를 바꾸면 앞 종류의 칸을 지우고 다시 채운다 */
 const SHAPE = ['big', 'sub', 'type', 'category', 'lineCategory', 'bizNo', 'address', 'asTargets', 'asReceivedAt', 'asDueDate', 'asDueTime', 'asRequest', 'asUrgency', 'supplyMode', 'amount', 'supplyQty', 'supplyUnit', 'supplyEtcName', 'supplyMemo', 'arDueDate', 'cost', 'todo', 'equipment', 'equipTotal', 'sendBy', 'stockStage'];
+const QUOTE_SHAPE = ['quoteSentAt', 'quoteSentDate', 'validUntil', 'quoteAmount', 'quoteOutcome'];
 
 /** 등록 내용 → 저장할 칸 + { line: 첫 기록에 적을 글, assignee } */
 function shapeOf(p, st, { ts, now, ai, item, first = true }) {
   const text = str(p.text, 2000), who = str(p.assignee, 40), address = str(st.address, 200), equipment = cleanEquip(p.equip, ai);
-  const todo = cleanTodo(p.todo), cost = Object.hasOwn(COST, String(p.cost || '')) ? p.cost : '', amount = cost === 'prepaid' || cost === 'postpaid' ? Math.min(qtyNum(p.amount), 999999999) : 0;
+  // 견적은 아직 팔기 전이라 할 일과 비용을 적지 않는다
+  const todo = p.kind === 'quote' ? [] : cleanTodo(p.todo), cost = p.kind !== 'quote' && Object.hasOwn(COST, String(p.cost || '')) ? p.cost : '', amount = cost === 'prepaid' || cost === 'postpaid' ? Math.min(qtyNum(p.amount), 999999999) : 0;
   const names = equipment.map((e) => (e.category ? e.category + ' ' : '') + equipLine(e, true)).join(', ');
   // 할 일·장비·비용은 고른 것만 적는다 (소모품은 비용을 supplyMode 에 적는다)
   const extra = { ...(todo.length ? { todo } : {}), ...(cost ? { cost, amount } : {}), ...(todo.includes('ship') && SEND[p.sendBy] ? { sendBy: p.sendBy } : {}) };
@@ -340,6 +355,7 @@ function shapeOf(p, st, { ts, now, ai, item, first = true }) {
   const b = BIG[p.kind], sub = Object.hasOwn(b.subs, String(p.sub || '')) ? p.sub : '', need = Object.keys(b.subs).length;
   if (need && !sub && !ai) fail('need_sub', '세부 업무를 골라 주세요');
   if (p.kind === 'sale' && !equipment.length && !ai) fail('need_item', '판매할 장비를 골라 주세요');
+  if (p.kind === 'quote' && !equipment.length && !text) fail('need_text', '무엇이 필요한지 적거나 장비를 골라 주세요');
   if (todo.includes('ship') && !SEND[p.sendBy] && !ai) fail('need_how', '택배 발송인지 직배인지 골라 주세요');
   return {
     type: sub ? b.subs[sub][1] : b.name, category: b.category, lineCategory: b.lc, address, equipment, notes: text, status: '요청접수', big: p.kind, sub, ...extra, ...(p.kind === 'stock' ? { stockStage: 0 } : {}),
@@ -368,11 +384,12 @@ chat=인사·대답·질문·잡담
 big와 sub:
 ${Object.entries(BIG).map(([k, b]) => k + '(' + b.name + ')' + (Object.keys(b.subs).length ? ': ' + NAMES(b.subs) : '')).join('\n')}
 고장·오류·안 됨은 as. 용지·라벨 요청은 supplies. 고장과 상관없이 장비를 사거나 보내면 sale. 설치 작업은 install.
+견적서나 제안서를 달라는 글, 가격을 뽑아 달라는 글은 사려는 글이어도 quote.
 store: 글에 적힌 매장 이름 그대로. 없으면 ""
 items: supplies일 때만. pos=포스용지(3인치 영수증), card=단말기용지(2인치), price=가격라벨, tag=프라이스텍, scale=저울라벨, etc=그 밖
 equip: 글에 적힌 장비 이름들. todo: ${NAMES(TODO)}. 글에 분명히 적힌 것만. 직배는 ship과 visit
-act: step일 때만. deposit=입금을 확인함, ship=장비를 보냄, more=더 할 일이 남음, assign=담당을 정함, 그 밖은 ""
-end: done일 때만. free=무상 처리, paid=유상 처리, sale=고장이라 새 장비를 팖. 글에 분명히 적혔을 때만, 아니면 ""
+act: step일 때만. deposit=입금을 확인함, ship=장비를 보냄, sent=견적서나 제안서를 보냄, more=더 할 일이 남음, assign=담당을 정함, 그 밖은 ""
+end: done일 때만. free=무상 처리, paid=유상 처리, sale=고장이라 새 장비를 팖, won=견적한 곳과 계약함, lost=견적한 곳이 계약하지 않기로 함. 글에 분명히 적혔을 때만, 아니면 ""
 by: 보낸 방법. parcel=택배, direct=직배·직접 가져감, 그 밖은 ""
 cost: support=무상·지원·서비스로 드림, prepaid=선불, postpaid=후불. 안 적혔으면 ""
 urgent: as일 때 now=장사를 못 함, today=오늘 안에, 그 밖은 ""
@@ -391,8 +408,8 @@ export function readAi(answer, staff, text = '') {
   const store = str(typeof a.store === 'string' ? a.store : '', 60).replace(/^\(.*\)$/, '');
   if (a.t === 'step' || a.t === 'done') {
     const one = (v, l) => (l.includes(v) ? v : ''), end = [['free', /무상/], ['paid', /유상/]].filter(([, r]) => r.test(text)).map(([k]) => k);
-    return { t: a.t, store, kind: Object.hasOwn(BIG, String(a.big)) ? a.big : '', act: a.t === 'step' ? one(a.act, ['deposit', 'ship', 'more', 'assign']) : '',
-      outcome: a.t === 'done' ? one(a.end, Object.keys(AS_OUT)) || (end.length === 1 ? end[0] : '') : '', by: one(a.by, Object.keys(SEND)), assignee: (staff || []).includes(a.staff) ? a.staff : '' };
+    return { t: a.t, store, kind: Object.hasOwn(BIG, String(a.big)) ? a.big : '', act: a.t === 'step' ? one(a.act, ['deposit', 'ship', 'sent', 'more', 'assign']) : '',
+      outcome: a.t === 'done' ? one(a.end, [...Object.keys(AS_OUT), ...Object.keys(QUOTE_OUT)]) || (end.length === 1 ? end[0] : '') : '', by: one(a.by, Object.keys(SEND)), assignee: (staff || []).includes(a.staff) ? a.staff : '' };
   }
   if (a.t !== 'work') return { t: a.t, store };
   if (!Object.hasOwn(BIG, String(a.big))) return null;
@@ -412,6 +429,8 @@ export function sureJob(jobs, a) {
 /** 보고를 업무에 적을 때 해 볼 처리들. 앞의 것이 규칙에 걸리면(예: 선불인데 입금 확인 전) 마지막 메모로 남긴다 */
 export function reportSteps(job, a, text, now) {
   const note = { action: 'note', text }, by = a.by || (SEND[job.sendBy] ? job.sendBy : ''), date = kstDay(now);
+  // 견적은 보냈다고 끝난 것이 아니다. 계약 여부가 적혀 있을 때만 끝낸다
+  if (kindOf(job) === 'quote' && !QUOTE_OUT[a.outcome] && (a.act === 'sent' || a.act === 'ship' || (a.t === 'done' && /보냈|보냄|발송|전달|드렸/.test(text)))) return [{ action: 'sent', date, text }, note];
   // 소모품은 보내면 끝나는 업무라 "택배 발송했습니다"도 완료로 본다
   if (a.t === 'done' || (a.act === 'ship' && kindOf(job) === 'supplies')) return [{ action: 'done', text, outcome: a.outcome, date, shipBy: a.by ? 'direct' : '', how: a.by === 'parcel' ? '택배' : a.by === 'direct' ? (kindOf(job) === 'supplies' ? '직접 전달' : '방문') : '' }, note];
   const m = { deposit: { action: 'deposit' }, more: { action: 'more', text }, assign: { action: 'assign', assignee: a.assignee }, ship: { action: 'ship', sendBy: by, date, text } }[a.act];
@@ -443,7 +462,7 @@ export function sureStore(stores, said) {
 // ── 이어 처리 ─────────────────────────────────────────────────────────
 /**
  * 작업에 처리 기록 하나를 붙인 새 작업을 돌려준다 (원본은 그대로).
- * @param p { rid, action:'note'|'more'|'assign'|'plan'|'deposit'|'prep'|'ship'|'ask'|'equip'|'stage'|'check'|'drop'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date?, time?, to? }
+ * @param p { rid, action:'note'|'more'|'assign'|'plan'|'deposit'|'prep'|'ship'|'ask'|'equip'|'stage'|'sent'|'check'|'drop'|'done', rootId?, text?, photos?, assignee?, how?, qty?, shipBy?, date?, time?, to? }
  *   'installed' | 'trouble' 는 매장이 설치 확인 화면에서 누른 것. 서버만 보낸다 (직원 요청은 받지 않음)
  * @return  { job, changed }  이미 반영된 요청이면 changed:false
  */
@@ -481,7 +500,7 @@ export function applyAction(job, p, who, now) {
     if (!list.length && !was) fail('need_item', '장비를 골라 주세요');
     next.equipment = list;
     // AS 처럼 처음에는 보낼 장비가 없던 업무도 보내는 방법을 고르면 출고로 이어진다
-    if (list.length && kind !== 'equip' && kind !== 'supplies' && !job.shippedAt && SEND[p.sendBy]) Object.assign(next, { sendBy: p.sendBy, todo: cleanTodo([...todoOf(job), 'ship']) });
+    if (list.length && kind !== 'equip' && kind !== 'supplies' && kind !== 'quote' && !job.shippedAt && SEND[p.sendBy]) Object.assign(next, { sendBy: p.sendBy, todo: cleanTodo([...todoOf(job), 'ship']) });
     add('진행', (was ? '장비 바꿈 · ' + was + ' → ' : '장비 적음 · ') + (list.map((e) => equipLine(e, true)).join(', ') || '없음') + (text ? ' · ' + text : ''), { regStep: 'equip' });
   } else if (p.action === 'check' && needsCheck(job)) {
     // 사람이 맞는지 보고 고친 내용으로 다시 채운다. 종류가 바뀌면 앞 종류의 칸은 지운다
@@ -492,7 +511,7 @@ export function applyAction(job, p, who, now) {
     if ((Array.isArray(p.equip) ? p.equip : []).some((e) => e && str(e.name, 80) && !qtyNum(e.qty))) fail('need_qty', '장비 대수를 적어 주세요');
     if (!st && !job.storeId) fail('need_store', '매장을 골라 주세요');
     const { line, assignee, status, ...x } = shapeOf(p, st || { address: job.address, bizNo: job.bizNo }, { ts: job.asReceivedAt || root.ts, now, ai: false, item });
-    for (const k of SHAPE) delete next[k];
+    for (const k of p.kind === 'quote' ? SHAPE : [...SHAPE, ...QUOTE_SHAPE]) delete next[k];
     Object.assign(next, x, { checkedAt: new Date(now).toISOString(), checkedBy: who }, st ? { storeId: str(st.id, 80), storeName: str(st.name, 100), store: str(st.name, 100), unregistered: false } : {});
     const i = thread.indexOf(root); root = thread[i] = { ...root, assignee };
     add('진행', '내용 확인함 · ' + next.storeName + ' · ' + line, { regStep: 'check' });
@@ -501,6 +520,14 @@ export function applyAction(job, p, who, now) {
   } else if (p.action === 'stage' && kind === 'stock') {
     const n = stageNo(job); if (n >= STAGES.length - 1) fail('last_stage', '마지막 순서예요. 수금했으면 완료를 눌러 주세요', 409);
     next.stockStage = n + 1; add('진행', STAGES[n] + ' 마침 → ' + STAGES[n + 1] + (text ? ' · ' + text : ''), { regStep: 'stage' });
+  } else if (p.action === 'sent' && kind === 'quote') {   // 고쳐서 다시 보내면 유효기간도 새로 센다
+    const d = str(p.date, 10), v = str(p.valid, 10) || (isDay(d) ? validFrom(d) : ''), won = Math.min(qtyNum(p.amount), 9999999999);
+    if (!isDay(d)) fail('need_date', '보낸 날짜를 골라 주세요');
+    if (d > today) fail('future_date', '아직 오지 않은 날짜로는 적을 수 없어요');
+    if (!isDay(v) || v < d) fail('bad_valid', '유효기간은 보낸 날과 같거나 뒤여야 해요');
+    const was = !!job.quoteSentAt;
+    Object.assign(next, { quoteSentAt: new Date(now).toISOString(), quoteSentDate: d, validUntil: v, quoteAmount: won || (was && Number(job.quoteAmount)) || 0 });
+    add('진행', (subName(job) || '견적') + (was ? ' 다시 보냄 · ' : ' 보냄 · ') + quoteText(next).replace(' 보냄', '') + (text ? ' · ' + text : ''), { regStep: 'sent' });
   } else if (p.action === 'assign' && canAssign(job)) {
     if (job.shippedAt && canShip(job) && kind !== 'as') fail('already_shipped', '이미 출고한 장비예요', 409);
     const a = str(p.assignee, 40); if (!a) fail('need_assignee', '담당을 골라 주세요');
@@ -555,6 +582,9 @@ export function applyAction(job, p, who, now) {
       const how = AS_HOW.includes(p.how) ? p.how : '';
       Object.assign(next, { asOutcome: p.outcome, ...(how ? { asDoneHow: how } : {}) });
       line = '[' + AS_OUT[p.outcome] + (how ? ' · ' + how : '') + '] ' + (text || '처리 완료');
+    } else if (kind === 'quote') {
+      if (!Object.hasOwn(QUOTE_OUT, String(p.outcome || ''))) fail('need_outcome', '계약했는지, 안 하기로 했는지 골라 주세요');
+      next.quoteOutcome = p.outcome; line = QUOTE_OUT[p.outcome] + (text ? ' · ' + text : '');
     } else if (kind === 'stock' && stageNo(job) < STAGES.length - 1) {
       if (!text) fail('need_text', '수금까지 가지 않고 끝내는 까닭을 적어 주세요');
       line = STAGES[stageNo(job)] + '에서 끝냄 · ' + text;
