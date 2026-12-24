@@ -28,7 +28,8 @@
   .pic img { max-width:100%; max-height:100%; object-fit:contain; }
   .np { display:flex; width:100%; height:100%; align-items:center; justify-content:center; background:#F9FAFB; border-radius:8px; color:var(--mute); font-size:12px; }
   .card b { display:block; overflow-wrap:anywhere; } .card span.sub { color:var(--mute); font-size:12px; }
-  .price { display:block; font-weight:700; margin-top:2px; } .warn { display:inline-block; font-style:normal; font-size:12px; color:var(--warn); background:#FEF3C7; border-radius:6px; padding:2px 6px; margin-top:4px; }
+  .price { display:block; font-weight:700; margin-top:2px; }
+  .mk { list-style:none; margin:0; padding:0; } .mk li { padding:12px 0; border-top:1px solid var(--line); } .mk .sub { display:block; color:var(--mute); font-size:12px; line-height:1.5; overflow-wrap:anywhere; } .mk select { width:100%; margin-top:6px; }
   .note { background:#FEF3C7; border-radius:8px; padding:8px 10px; margin:8px 0; } fieldset { border:0; padding:0; margin:12px 0 0; } legend { font-weight:700; }
   select { min-height:42px; border:1px solid #D1D5DB; border-radius:8px; background:#fff; padding:0 8px; }
   .tw { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:12px; } table { border-collapse:collapse; width:100%; min-width:620px; }
@@ -58,6 +59,7 @@
     <label class="chk">보기 <select id="show"><option value="live">안 쓰는 장비 빼고</option><option value="todo">사용 여부를 안 정한 것</option><option value="off">안 쓰는 장비</option><option value="all">모두</option></select></label>
     <button class="btn" id="tidy" type="button">사용 여부와 가격 정리</button>
     <button class="btn" id="addBtn" type="button" hidden>상품 추가</button>
+    <button class="btn" id="makersBtn" type="button" hidden>사진 제조사</button>
     <button class="btn" id="fetchAll" hidden>웹 사진 받아 오기</button>
     <button class="btn" id="importBtn" hidden>품목 표 들여오기</button>
     <input type="file" id="file" accept=".xlsx,.csv,.tsv,text/csv" hidden>
@@ -70,6 +72,6 @@
 <div id="toast" role="status"></div>
 <input type="file" id="photoFile" accept="image/*" hidden>
 <script src="/auth-guard.js?v=2026-12-16-server-auth"></script>
-<script type="module" src="/products/products.js?v=2026-12-24"></script>
+<script type="module" src="/products/products.js?v=maker1"></script>
 </body>
 </html>

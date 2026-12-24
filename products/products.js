@@ -3,7 +3,7 @@ import { label, loadProducts, photoHtml, readProductFile, searchProducts } from 
 
 const $ = (id) => document.getElementById(id), LIMIT = 300;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let D = { items: [], categories: [], canImport: false }, cat = '', table = false;
+let D = { items: [], categories: [], canImport: false, makers: [] }, cat = '', table = false;
 const won = (n) => (n == null ? '' : n.toLocaleString('ko-KR'));
 
 let toastT; const toast = (m) => { $('toast').textContent = m; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').textContent = ''; }, 5000); };
@@ -21,8 +21,7 @@ const replace = (it) => { const i = D.items.findIndex((x) => x.id === it.id); if
 const SHOW = { live: (x) => !x.hidden, todo: (x) => !x.use, off: (x) => x.hidden, all: () => true };
 const base = (category) => searchProducts(D.items, $('q').value, { category, equipmentOnly: true, categories: D.categories, includeHidden: true })
   .filter(SHOW[$('show').value]).filter((x) => !$('nophoto').checked || !x.photo);
-const badge = (x) => (x.photo && x.photo.rights === '미확인' ? '<em class="warn">사용 허락 미확인</em>' : '');
-const card = (x) => `<li><button type="button" class="card${x.hidden ? ' off' : ''}" data-id="${esc(x.id)}"><span class="pic">${photoHtml(x)}</span><b>${esc(label(x))}</b><span class="sub">${esc([x.cond, x.category, x.maker, x.use === '안 씀' ? '안 쓰는 장비' : ''].filter(Boolean).join(' · '))}</span>${x.sale != null ? `<span class="price">${won(x.sale)}원</span>` : ''}${badge(x)}</button></li>`;
+const card = (x) => `<li><button type="button" class="card${x.hidden ? ' off' : ''}" data-id="${esc(x.id)}"><span class="pic">${photoHtml(x)}</span><b>${esc(label(x))}</b><span class="sub">${esc([x.cond, x.category, x.maker, x.use === '안 씀' ? '안 쓰는 장비' : ''].filter(Boolean).join(' · '))}</span>${x.sale != null ? `<span class="price">${won(x.sale)}원</span>` : ''}</button></li>`;
 const line = (x) => { const n = esc(label(x)); return `<tr data-row="${esc(x.id)}"><td><button type="button" class="link" data-id="${esc(x.id)}">${n}</button><small>${esc([x.category, x.model, x.cond].filter(Boolean).join(' · '))}</small></td>
   <td><div class="seg" role="group" aria-label="${n} 사용 여부">${['사용', '안 씀'].map((u) => `<button type="button" data-use="${u}" aria-pressed="${x.use === u}">${u}</button>`).join('')}</div></td>
   ${['cost', 'sale'].map((k) => `<td><input inputmode="numeric" data-won="${k}" aria-label="${n} ${k === 'cost' ? '원가' : '판매가'}" value="${won(x[k])}"></td>`).join('')}</tr>`; };
@@ -40,7 +39,7 @@ function draw() {
       : `<ul class="grid">${l.map(card).join('')}</ul>`;
   const left = D.items.filter((x) => x.photoTodo).length;
   $('tidy').textContent = table ? '사진으로 보기' : '사용 여부와 가격 정리'; $('addBtn').hidden = !D.categories.length;
-  $('importBtn').hidden = !D.canImport;
+  $('importBtn').hidden = !D.canImport; $('makersBtn').hidden = !D.makers.length;
   $('fetchAll').hidden = !D.canImport || !left; $('fetchAll').textContent = `웹 사진 받아 오기 (${left})`;
 }
 $('tidy').addEventListener('click', () => { table = !table; draw(); });
@@ -72,9 +71,9 @@ async function toJpeg(blob, max = 900) {
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height); b.close();
   return new Promise((ok, no) => c.toBlob((x) => (x ? ok(x) : no(new Error('사진을 바꾸지 못했어요'))), 'image/jpeg', 0.86));
 }
-async function savePhoto(id, blob, from, page = '') {
+async function savePhoto(id, blob, from, extra = {}) {
   const body = await toJpeg(blob);
-  const r = await api(`/api/product-image?id=${encodeURIComponent(id)}&from=${from}${page ? '&page=' + encodeURIComponent(page) : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body });
+  const r = await api('/api/product-image?' + new URLSearchParams({ id, from, ...extra }), { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body });
   replace(r.item); return r.item;
 }
 async function fetchWebPhoto(id) {
@@ -110,8 +109,7 @@ function open(it) {
   const ph = it.photo, page = ph && /^https?:\/\//.test(ph.page) ? ph.page : '';
   dlg.innerHTML = `<form method="dialog"><h2>${esc(label(it))}</h2><span class="src">${it.code ? '품목코드 ' + esc(it.code) : '직원이 추가한 상품'}</span>
     ${it.note ? `<p class="note">확인할 내용: ${esc(it.note)}</p>` : ''}<div class="pic">${photoHtml(it)}</div>
-    <p class="src">${ph ? `${esc(ph.kind)}${/사진$|찍음$|찾음$/.test(ph.kind) ? '' : ' 사진'}${page ? `, 출처 <a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(new URL(page).hostname)}</a>` : ''}${ph.note ? '. ' + esc(ph.note) : ''}` : ''}</p>
-    ${ph && ph.kind !== '직접 찍음' ? `<label class="chk"><input type="checkbox" id="fok"${ph.rights === '확인' ? ' checked' : ''}> 이 사진을 써도 된다는 허락을 확인했어요</label>` : ''}
+    <p class="src">${ph ? `${ph.owner ? esc(ph.owner) + ' 공식 사진' : esc(ph.kind)}${page ? `, 출처 <a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(new URL(page).hostname)}</a>` : ''}${ph.note ? '. ' + esc(ph.note) : ''}` : ''}</p>
     <button type="button" class="btn" data-a="photo">${ph ? '사진 바꾸기' : '사진 올리기'}</button>
     ${fields(it, !it.code)}<p class="msg" role="alert"></p>
     <div class="end"><button class="btn" value="">닫기</button><button type="button" class="btn main" data-a="save">저장</button></div></form>`;
@@ -120,7 +118,6 @@ function open(it) {
   save.onclick = async () => {
     // 이 화면에서 바꾼 칸만 보낸다 → 그사이 다른 사람이 고친 칸을 덮지 않는다
     const was = { ...it, cost: won(it.cost), sale: won(it.sale) }, patch = Object.fromEntries(Object.entries(readFields()).filter(([k, v]) => v !== was[k]));
-    if ($('fok') && $('fok').checked !== (ph.rights === '확인')) patch.photoOk = $('fok').checked;
     if (!Object.keys(patch).length) return dlg.close();
     save.disabled = true;
     try { replace((await post({ op: 'save', id: it.id, patch })).item); dlg.close(); draw(); toast('저장했어요'); } catch (x) { msg.textContent = x.message; save.disabled = false; }
@@ -128,22 +125,41 @@ function open(it) {
   if (!dlg.open) dlg.showModal();
 }
 
-/* ── 사진 올리기: 우리가 찍은 것인지 웹에서 찾은 것인지 먼저 고른다 (손님에게 나가는 견적서에 쓰기 때문) ── */
+/* ── 사진 올리기: 우리가 찍은 것인지 제조사 사이트에서 받은 것인지 먼저 고른다 (손님에게 나가는 견적서에 쓰기 때문) ── */
 function photoStep(it) {
   dlg.innerHTML = `<form method="dialog"><h2>${esc(label(it))}</h2><fieldset><legend>어떤 사진인가요?</legend>
       <label class="chk"><input type="radio" name="from" value="own" checked> 우리가 찍은 사진</label>
-      <label class="chk"><input type="radio" name="from" value="found"> 웹에서 찾은 사진 (사용 허락 미확인으로 표시돼요)</label></fieldset>
-    <div class="f" id="srcRow" hidden><label for="fp">찾은 곳</label><input id="fp" type="url" placeholder="https:// 로 시작하는 주소 (비워도 돼요)"></div>
+      <label class="chk"><input type="radio" name="from" value="found"> 제조사 공식 사이트에서 받은 사진</label></fieldset>
+    <div class="f" id="srcRow" hidden><label for="fo">제조사</label><input id="fo" maxlength="60" value="${esc(it.maker)}"><label for="fp">사진 주소</label><input id="fp" type="url" placeholder="사진이 있던 페이지 주소"></div><p class="src">판매처나 쇼핑몰 사진은 쓰지 않아요.</p>
     <p class="msg" role="alert"></p><div class="end"><button type="button" class="btn" data-a="back">뒤로</button><button type="button" class="btn main" data-a="pick">사진 고르기</button></div></form>`;
   const from = () => dlg.querySelector('[name=from]:checked').value, msg = dlg.querySelector('.msg');
   dlg.querySelector('fieldset').onchange = () => { $('srcRow').hidden = from() !== 'found'; };
   dlg.querySelector('[data-a=back]').onclick = () => open(it);
-  dlg.querySelector('[data-a=pick]').onclick = () => { $('photoFile').value = ''; $('photoFile').onchange = async (e) => {
+  dlg.querySelector('[data-a=pick]').onclick = () => {
+    const extra = from() === 'found' ? { owner: $('fo').value.trim(), page: $('fp').value.trim() } : {};
+    if (from() === 'found' && !(extra.owner && /^https?:\/\//.test(extra.page))) { msg.textContent = '제조사 이름과 사진이 있던 주소를 적어 주세요'; return; }
+    $('photoFile').value = ''; $('photoFile').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return; msg.textContent = '사진을 올리는 중이에요';
-    try { const n = await savePhoto(it.id, f, from(), from() === 'found' ? $('fp').value.trim() : ''); draw(); open(n); toast('사진을 올렸어요'); } catch (x) { msg.textContent = x.message; }
+    try { const n = await savePhoto(it.id, f, from(), extra); await reload(); open(n); toast('사진을 올렸어요'); } catch (x) { msg.textContent = x.message; }
   }; $('photoFile').click(); };
   if (!dlg.open) dlg.showModal();
 }
+
+/* ── 사진 제조사: 허락 상태를 제조사마다 한 번에. '쓰지 않음' 이면 그 제조사 사진이 목록, 메신저, 견적서에서 바로 빠진다 ── */
+const STATES = { on: '사용함, 허락은 대표가 처리 중', ok: '사용함, 허락 받음', off: '쓰지 않음' };
+function makersStep() {
+  dlg.innerHTML = `<form method="dialog"><h2>사진 제조사 ${D.makers.length}곳</h2><p class="src">쓰지 않음으로 바꾸면 그 제조사 사진이 목록과 메신저, 새 견적서에서 바로 빠져요. 다시 켜면 돌아와요.</p>
+    <ul class="mk">${D.makers.map((m, i) => `<li><b id="mk${i}">${esc(m.name)}</b><span class="sub">상품 ${m.items}개: ${esc(m.models.join(', '))}${/^https?:/.test(m.page) ? `. <a href="${esc(m.page)}" target="_blank" rel="noopener noreferrer">${esc(new URL(m.page).hostname)}</a>` : ''}</span>${m.terms ? `<span class="sub">이용 조건: ${esc(m.terms)}</span>` : ''}
+      <select data-m="${i}" aria-labelledby="mk${i}"${D.canImport ? '' : ' disabled'}>${Object.entries(STATES).map(([v, t]) => `<option value="${v}"${v === m.state ? ' selected' : ''}>${t}</option>`).join('')}</select></li>`).join('')}</ul>
+    <p class="msg" role="alert"></p><div class="end"><button class="btn" value="">닫기</button></div></form>`;
+  dlg.querySelectorAll('[data-m]').forEach((s) => { s.onchange = async () => {
+    const m = D.makers[s.dataset.m]; s.disabled = true;
+    try { await post({ op: 'maker', name: m.name, state: s.value }); m.state = s.value; await reload(); dlg.querySelector('.msg').textContent = ''; toast(`${m.name}: ${STATES[m.state]}`); }
+    catch (x) { s.value = m.state; dlg.querySelector('.msg').textContent = x.message; } finally { s.disabled = false; }
+  }; });
+  if (!dlg.open) dlg.showModal();
+}
+$('makersBtn').addEventListener('click', makersStep);
 
 /* ── 이카운트에 없는 상품 추가 (조립 서버 등) ── */
 $('addBtn').addEventListener('click', () => {

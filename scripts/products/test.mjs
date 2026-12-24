@@ -26,7 +26,7 @@ const img = async (env, q, body, e = ADMIN, type = 'image/jpeg') => { const r = 
 const imgGet = (env, q, e = STAFF) => IMG.onRequestGet({ env, data: who(e), request: new Request('https://t.invalid/api/product-image?' + q) });
 let n = 0; const t = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
 const ROWS = [
-  { code: 'A1', name: '카드체크기 K501', spec: '신품' }, { code: 'A2', name: '영수증프린터 SLK-TS100', spec: '중고', src: 'https://img.example.com/a.png', page: 'https://shop.example.com/1' },
+  { code: 'A1', name: '카드체크기 K501', spec: '신품' }, { code: 'A2', name: '영수증프린터 SLK-TS100', spec: '중고', kind: '공식', owner: '가나정밀', terms: '복제 금지', src: 'http://img.example.com/a.png', page: 'https://maker.example.com/1' },
   { code: 'A3', name: '포스용지 79x70', unit: '박스' },
 ];
 
@@ -38,8 +38,8 @@ await t('분류: 체크기는 카드단말기, 가격체크기는 따로', () =>
   for (const [k, v] of Object.entries(want)) assert.equal(P.classify(k), v, k);
 });
 await t('상태는 적혀 있을 때만 정한다', () => { assert.equal(P.condOf('체크기', '중고'), '중고'); assert.equal(P.condOf('체크기 신품'), '신품'); assert.equal(P.condOf('체크기'), ''); });
-await t('받아 올 주소는 바깥 https 만', () => {
-  for (const u of ['http://a.com/x.jpg', 'https://127.0.0.1/x', 'https://localhost/x', 'https://a.internal/x', 'https://u:p@a.com/x', 'https://a.com:8080/x', 'https://[::1]/x', 'javascript:alert(1)', 'file:///x', '']) assert.equal(P.safeWebUrl(u), '', u);
+await t('받아 올 주소는 이름 있는 바깥 사이트만', () => {
+  for (const u of ['http://127.0.0.1/x', 'http://a.com:8080/x', 'https://127.0.0.1/x', 'https://localhost/x', 'https://a.internal/x', 'https://u:p@a.com/x', 'https://a.com:8080/x', 'https://[::1]/x', 'javascript:alert(1)', 'file:///x', '']) assert.equal(P.safeWebUrl(u), '', u);
   assert.equal(P.safeWebUrl('https://img.example.com/a b.png'), 'https://img.example.com/a%20b.png'); assert.equal(P.pageUrl('javascript:alert(1)'), '');
 });
 await t('파일: 따옴표, 탭, EUC-KR, 직원용 정리표, 이카운트 단가', async () => {
@@ -68,7 +68,7 @@ await t('이름이 바뀌어도 직원이 고친 분류와 사진은 남는다',
   const env = mk(); await send(env, { op: 'import', rows: ROWS });
   assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { category: '무선단말기', maker: '코세스' } }, STAFF)).item.category, '무선단말기');
   assert.equal((await img(env, 'id=ec-A1&from=own', JPG, STAFF)).s, 200);
-  const r = await send(env, { op: 'import', rows: [{ code: 'A1', name: '카드체크기 K501 (신형)', src: 'https://img.example.com/z.png' }] });
+  const r = await send(env, { op: 'import', rows: [{ code: 'A1', name: '카드체크기 K501 (신형)', kind: '공식', owner: '가나정밀', src: 'https://img.example.com/z.png' }] });
   assert.deepEqual([r.changed, r.missing], [1, 2]);
   const a = (await get(env)).items.find((x) => x.code === 'A1');
   assert.deepEqual([a.name, a.category, a.maker, a.photo.kind, a.photoTodo], ['카드체크기 K501 (신형)', '무선단말기', '코세스', '직접 찍음', false]);
@@ -96,7 +96,7 @@ await t('사진: 파일은 버킷에, 표에는 이름만', async () => {
   const env = mk(); await send(env, { op: 'import', rows: ROWS });
   assert.equal((await img(env, 'id=ec-A2&from=web', JPG, STAFF)).s, 403); assert.equal((await img(env, 'id=ec-A2&from=web', new Uint8Array([1, 2, 3, 4]))).s, 400);
   assert.equal((await img(env, 'id=ec-A2&from=web', JPG, ADMIN, 'text/plain')).s, 415); assert.equal((await img(env, 'id=ec-A1&from=web', JPG)).s, 409);
-  const r = await img(env, 'id=ec-A2&from=web', JPG); assert.deepEqual([r.item.photo.kind, r.item.photo.page, r.item.photoTodo], ['판매처', 'https://shop.example.com/1', false]);
+  const r = await img(env, 'id=ec-A2&from=web', JPG); assert.deepEqual([r.item.photo.kind, r.item.photo.owner, r.item.photo.page, r.item.photoTodo], ['공식', '가나정밀', 'https://maker.example.com/1', false]);
   assert.equal(env.PRODUCT_PHOTOS.m.size, 1); assert.ok(r.item.photo.key.startsWith('products/ec-A2/'));
   const g = await imgGet(env, 'key=' + encodeURIComponent(r.item.photo.key)); assert.equal(g.status, 200); assert.match(g.headers.get('cache-control'), /^private/);
   for (const k of ['files/01ABC', 'products/../files/x.jpg', 'products/a/b/c.jpg']) assert.equal((await imgGet(env, 'key=' + encodeURIComponent(k))).status, 400, k);
@@ -110,16 +110,36 @@ await t('웹 사진 받기: 옮겨 간 주소도 다시 확인하고, 사진이 
   seen.length = 0; assert.equal((await run(() => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } }))).status, 502); assert.equal(seen.length, 1);
   assert.equal((await imgGet(env, 'source=ec-A2', STAFF)).status, 403); assert.equal((await imgGet(env, 'source=ec-A1', ADMIN)).status, 404);
 });
-await t('직원이 웹에서 찾아 올린 사진은 허락 미확인, 확인하면 바뀐다', async () => {
-  const env = mk(); await send(env, { op: 'import', rows: ROWS }); await img(env, 'id=ec-A2&from=web', JPG);
-  assert.equal((await get(env)).items.find((x) => x.code === 'A2').photo.rights, '미확인');
-  assert.equal((await img(env, 'id=ec-A1&from=own', JPG, STAFF)).item.photo.rights, '확인'); assert.equal((await img(env, 'id=ec-A1&from=x', JPG, STAFF)).s, 400);
-  const r = await img(env, 'id=ec-A1&from=found&page=' + encodeURIComponent('https://case.example.com/9'), JPG, STAFF);
-  assert.deepEqual([r.item.photo.kind, r.item.photo.rights, r.item.photo.page], ['웹에서 찾음', '미확인', 'https://case.example.com/9']);
-  assert.equal((await img(env, 'id=ec-A1&from=found&page=' + encodeURIComponent('javascript:alert(1)'), JPG, STAFF)).item.photo.page, '');
-  assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { photoOk: true } }, STAFF)).item.photo.rights, '확인');
-  assert.equal((await send(env, { op: 'save', id: 'ec-A3', patch: { photoOk: true } }, STAFF)).s, 400);
-  assert.equal((await img(env, 'id=ec-A1&from=found', JPG, STAFF)).item.photo.rights, '미확인', '사진을 바꾸면 다시 미확인');
+await t('제조사 공식 사이트 사진만: 판매처나 주인 모르는 사진은 들여오지 않는다', async () => {
+  const env = mk(), src = 'https://img.example.com/b.png';
+  await send(env, { op: 'import', rows: [{ code: 'B1', name: '가', kind: '판매처', owner: '어느몰', src }, { code: 'B2', name: '나', kind: '공식', src }, { code: 'B3', name: '다', kind: '공식', owner: '가나정밀', src }] });
+  assert.deepEqual((await get(env)).items.map((x) => [x.code, x.photoTodo]), [['B1', false], ['B2', false], ['B3', true]]);
+  const page = '&page=' + encodeURIComponent('https://maker.example.com/9'), owner = '&owner=' + encodeURIComponent('가나정밀');
+  for (const q of ['', page, owner, owner + '&page=' + encodeURIComponent('javascript:alert(1)')]) assert.equal((await img(env, 'id=ec-B1&from=found' + q, JPG, STAFF)).s, 400, q);
+  const r = await img(env, 'id=ec-B1&from=found' + owner + page, JPG, STAFF);
+  assert.deepEqual([r.item.photo.kind, r.item.photo.owner, r.item.photo.page], ['공식', '가나정밀', 'https://maker.example.com/9']);
+  assert.equal((await img(env, 'id=ec-B2&from=own', JPG, STAFF)).item.photo.kind, '직접 찍음'); assert.equal((await img(env, 'id=ec-B1&from=x', JPG, STAFF)).s, 400);
+});
+await t('제조사 끄기: 그 제조사 사진만 바로 빠지고, 켜면 돌아온다', async () => {
+  const env = mk(), f = (o) => ({ kind: '공식', owner: o, src: 'https://img.example.com/c.png' });
+  await send(env, { op: 'import', rows: [{ code: 'C1', name: '가', model: 'M1', ...f('가나정밀') }, { code: 'C2', name: '나', model: 'M2', ...f('가나정밀') }, { code: 'C3', name: '다', ...f('다라전자') }, { code: 'C4', name: '라', ...f('가나정밀') }] });
+  const web = (id) => img(env, `id=ec-${id}&from=web`, JPG), pics = async () => Object.fromEntries((await get(env)).items.map((x) => [x.code, x.photo ? x.photo.kind : x.photoTodo ? '받을 것' : '없음']));
+  for (const c of ['C1', 'C3', 'C4']) await web(c);
+  await img(env, 'id=ec-C4&from=own', JPG, STAFF);
+  let g = await get(env); assert.deepEqual(g.makers.map((m) => [m.name, m.items, m.state, m.label]), [['가나정밀', 2, 'on', '사용함, 허락은 대표가 처리 중'], ['다라전자', 1, 'on', '사용함, 허락은 대표가 처리 중']]); assert.deepEqual(g.makers[0].models, ['M1', 'M2']);
+  const mk1 = (state, e, name = '가나정밀') => send(env, { op: 'maker', name, state }, e);
+  assert.equal((await mk1('off', STAFF)).s, 403); assert.equal((await mk1('아무거나')).s, 400); assert.equal((await mk1('constructor')).s, 400); assert.equal((await mk1('off', ADMIN, '없는곳')).s, 404);
+  assert.equal((await mk1('off')).makers[0].state, 'off');
+  assert.deepEqual(await pics(), { C1: '없음', C2: '없음', C3: '공식', C4: '직접 찍음' });
+  // 견적서는 표의 photo 를 바로 읽는다 → 거기에도 남아 있으면 안 된다
+  assert.ok(!JSON.parse(env.JOBS_DB.raw.prepare(`SELECT data FROM products WHERE id = 'ec-C1'`).get().data).photo);
+  // 꺼 둔 동안에는 다시 들여와도, 직원이 올려도 돌아오지 않는다
+  assert.equal((await send(env, { op: 'import', rows: [{ code: 'C1', name: '가', model: 'M1', ...f('가나정밀') }, { code: 'C5', name: '마', ...f('가나정밀') }] })).changed, 0);
+  assert.equal((await img(env, 'id=ec-C1&from=found&owner=' + encodeURIComponent('가나정밀') + '&page=https%3A%2F%2Fa.example.com', JPG, STAFF)).s, 409);
+  assert.deepEqual(await pics(), { C1: '없음', C2: '없음', C3: '공식', C4: '직접 찍음', C5: '없음' });
+  const { tag } = await get(env); await mk1('on'); assert.deepEqual(await pics(), { C1: '공식', C2: '받을 것', C3: '공식', C4: '직접 찍음', C5: '받을 것' });
+  g = await get(env, STAFF, { 'if-none-match': tag }); assert.equal(g.s, 200);
+  await new Promise((r) => setTimeout(r, 2)); await mk1('ok'); const h = await get(env, STAFF, { 'if-none-match': g.tag }); assert.deepEqual([h.s, h.makers[0].label], [200, '사용함, 허락 받음']);
 });
 await t('안 쓰는 장비는 지우지 않고 숨기고, 원가와 판매가는 달라고 할 때만', async () => {
   const env = mk(); await send(env, { op: 'import', rows: ROWS });
@@ -144,7 +164,7 @@ await t('직원이 상품 추가: 서버를 넣고 사진을 올리고, 들여�
   assert.deepEqual([r.s, r.item.category, r.item.code, r.item.use, r.item.cost], [200, 'PC', '', '사용', 650000]);
   assert.equal((await send(env, { op: 'add', item: { name: '서버PC  미들타워', spec: 'I5' } }, STAFF)).s, 409); assert.equal((await send(env, { op: 'add', item: { name: ' ' } }, STAFF)).s, 400);
   assert.equal((await send(env, { op: 'add', item: { name: 'x' } }, '')).s, 401);
-  assert.equal((await img(env, `id=${r.item.id}&from=found`, JPG, STAFF)).s, 200);
+  assert.equal((await img(env, `id=${r.item.id}&from=own`, JPG, STAFF)).s, 200);
   assert.equal((await send(env, { op: 'save', id: r.item.id, patch: { name: '서버PC 빅타워' } }, STAFF)).item.name, '서버PC 빅타워');
   assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { name: '바꿈' } }, STAFF)).item.name, '카드체크기 K501', '이카운트 이름은 여기서 못 바꾼다');
   assert.equal((await send(env, { op: 'import', rows: ROWS, dryRun: true })).missing, 0);

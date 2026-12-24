@@ -5,13 +5,13 @@
  *   GET  /api/product-image?source=<상품 id> → 그 상품에 적어 둔 웹 사진을 받아 그대로 돌려준다 (관리자만, 저장은 안 함)
  *   POST /api/product-image?id=<상품 id>&from=web|found|own   본문 = JPEG  → { ok, item }
  *        from=web   : 적어 둔 웹 사진을 화면이 줄여서 올린 것 → 출처를 함께 남긴다 (관리자만)
- *        from=found : 직원이 웹에서 찾은 사진 → 사용 허락 '미확인'. &page= 에 찾은 곳 주소 (없어도 됨)
+ *        from=found : 직원이 제조사 공식 사이트에서 받은 사진. &owner= 제조사, &page= 그 사진이 있는 주소 (둘 다 있어야 함)
  *        from=own   : 직원이 직접 찍은 사진
  *
  * 버킷에는 공개 주소가 없다. 손님에게 보이는 견적서 링크는 이 주소가 아니라 견적서 쪽에서 따로 내보낸다.
  */
 import { ADMIN_EMAILS } from '../_shared/auth.js';
-import { ensureProducts, pageUrl, safeWebUrl, updateProduct } from '../_shared/products.js';
+import { ensureProducts, makerStates, pageUrl, safeWebUrl, updateProduct } from '../_shared/products.js';
 
 const MAX_SAVE = 2 * 1024 * 1024, MAX_SOURCE = 12 * 1024 * 1024, HOPS = 3;
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
@@ -89,6 +89,8 @@ export async function onRequestPost({ request, env, data }) {
   const q = new URL(request.url).searchParams, id = String(q.get('id') || ''), from = q.get('from'), web = from === 'web';
   if (!['web', 'found', 'own'].includes(from)) return json({ error: 'bad_request' }, 400);
   if (web && !isAdmin(email)) return json({ error: 'admin_only', message: '관리자만 할 수 있어요' }, 403);
+  const owner = String(q.get('owner') || '').trim().slice(0, 60), page = pageUrl(q.get('page'));
+  if (from === 'found' && (!owner || !page)) return json({ error: 'bad_request', message: '제조사 이름과 사진이 있던 주소를 적어 주세요' }, 400);
   if (Number(request.headers.get('content-length') || 0) > MAX_SAVE) return json({ error: 'too_big', message: '사진이 너무 커요' }, 413);
   const b = await readUpTo(request.body, MAX_SAVE);
   if (!b) return json({ error: 'too_big', message: '사진이 너무 커요' }, 413);
@@ -98,14 +100,15 @@ export async function onRequestPost({ request, env, data }) {
   const row = await env.JOBS_DB.prepare(`SELECT data FROM products WHERE id = ?1`).bind(id).first();
   if (!row) return json({ error: 'not_found', message: '상품을 찾지 못했어요. 새로고침해 주세요' }, 404);
   if (web && !JSON.parse(row.data).cand) return json({ error: 'no_source', message: '적어 둔 사진 주소가 없어요' }, 409);
+  const whose = web ? JSON.parse(row.data).cand.owner : from === 'found' ? owner : '';
+  if (whose && (await makerStates(env.JOBS_DB)).get(whose) === 'off') return json({ error: 'maker_off', message: `${whose} 사진은 쓰지 않기로 했어요` }, 409);
 
   const key = `products/${id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.jpg`;
   await env.PRODUCT_PHOTOS.put(key, b, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { product: encodeURIComponent(id), from } });
   // 예전 사진 파일은 지우지 않는다 (잘못 바꿨을 때 되돌릴 수 있게)
   const r = await updateProduct(env.JOBS_DB, id, email, (cur) => {
-    const n = { ...cur, photo: web && cur.cand ? { key, kind: cur.cand.kind, page: cur.cand.page, src: cur.cand.src, note: cur.cand.note || '' }
-      : { key, kind: from === 'found' ? '웹에서 찾음' : '직접 찍음', page: from === 'found' ? pageUrl(q.get('page')) : '', by: email } };
-    if (web) delete n.cand;
+    const n = { ...cur, photo: web ? { ...cur.cand, key } : from === 'found' ? { key, kind: '공식', owner, page, by: email } : { key, kind: '직접 찍음', by: email } };
+    if (web) { if (!cur.cand) return { error: '적어 둔 사진 주소가 없어요' }; delete n.cand; }
     return { item: n };
   });
   return r.item ? json({ ok: true, item: r.item }) : json({ error: r.error, message: r.message }, r.status);
