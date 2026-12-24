@@ -76,7 +76,7 @@ export function priceKey(q) { let h = 5381; for (const ch of JSON.stringify([q.v
 export function missing(q) {
   const m = [], on = live(q), blank = on.filter((x) => !x.name), free = on.filter((x) => x.name && noPrice(x));
   if (!q.to.name) m.push('받는 분');
-  if (!q.from.name) m.push('공급자');
+  if (!q.from.name) m.push('견적 내는 회사');
   if (!on.length) m.push('품목');
   if (blank.length) m.push(`고르지 않은 장비(${label(blank)})`);
   if (free.length) m.push(`가격(${label(free)})`);

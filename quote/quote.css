@@ -3,7 +3,8 @@
 .qt *{box-sizing:border-box}
 .qt .card{min-width:0}.qt-pad{padding:12px 14px}
 .qt-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}.qt .qt-bar [aria-pressed=true]{background:var(--gray-900,#111827);color:#fff;border-color:var(--gray-900,#111827)}
-.qt-now{margin-left:auto;font-size:14px}
+.qt-now{margin-left:auto;font-size:14px}.qt-state{align-self:center;font-size:13px;color:var(--gray-600,#4B5563)}.qt-state b{color:#B42318}
+.qt-from{margin:0 0 12px}.qt-from.todo{border:1px solid #F5C26B;background:#FFF7E6;border-radius:8px;padding:8px 12px}.qt-from small{color:var(--gray-600,#4B5563)}.qt .qt-from [aria-pressed=true]{background:#0A1F3D;color:#fff;border-color:#0A1F3D}
 .qt-say{min-height:20px;margin:0 0 6px;color:var(--gray-600,#4B5563)}.qt-say.bad{color:#B42318}
 .qt-two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;align-items:start}
 .qt-f{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
