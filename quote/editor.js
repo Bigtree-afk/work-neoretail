@@ -1,0 +1,261 @@
+/**
+ * 📄 견적서 화면 (2026-12-24) — work 의 '견적 작성' 화면(#screen-quote) 안에 그린다. 규칙은 docs/QUOTES.md
+ *
+ * mountQuotes(el, host) — host 는 이 화면이 밖에서 빌려 쓰는 것
+ *   { api(경로, 본문?) → JSON (실패하면 message 를 담은 Error), photo(url) → Blob|null, me() → 이름,
+ *     searchStores(q) → [{id,name,…}], store(id) → 매장, ac: Autocomplete, linkUrl(token) → 고객 주소, copy(글), save(blob, 이름),
+ *     canShare(파일?) → 휴대폰 공유창을 쓸 수 있는가, share({title,text,url|files}) }
+ */
+import { FROM_KEYS, blankQuote, cleanQuote, missing, publicDoc, addDays, dayText, today, totals, won, VALID_DAYS } from './core.js';
+import { drawPages, fileName, pdfFile, toImage } from './pdf.js';
+import { docFile, fill, fromQuote, holds, parseTemplate, valuesOf } from './contract.js';
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const FROM_LABEL = { name: '상호', ceo: '대표', biz: '사업자번호', address: '주소', phone: '전화', account: '입금 계좌' };
+const numText = (v) => (v == null || v === '' ? '' : won(Number(String(v).replace(/[^0-9]/g, '')) || 0));
+
+export async function mountQuotes(el, host) {
+  const S = { list: [], items: [], suppliers: [], templates: [], admin: false, q: blankQuote(), version: 0, link: null, dirty: false, tab: 'quote', find: '', tpl: '', typed: {}, cdirty: false, next: null, busy: false, file: null };
+  const by = new Map(), pics = new Map(), $ = (s) => el.querySelector(s);
+  const photoOk = (id) => { const x = by.get(id); return !!(x && x.photo && x.photo.out); };
+  const doc = () => publicDoc(S.q, photoOk);
+
+  el.classList.add('qt');
+  el.innerHTML = '<p class="qt-say">불러오는 중이에요</p>';
+  try { take(await host.api('/api/quotes')); } catch (e) { el.innerHTML = `<p class="qt-say">${esc(e.message)}</p>`; return; }
+  function take(r) {
+    for (const k of ['list', 'items', 'suppliers', 'admin']) if (k in r) S[k] = r[k];
+    if (r.templates) { S.src = r.templates; S.templates = r.templates.map(parseTemplate).filter(Boolean); }
+    if (r.items) { by.clear(); r.items.forEach((x) => by.set(x.ref, x)); }
+  }
+  const fresh = () => { const q = blankQuote(); q.staff.name = host.me() || ''; if (S.suppliers.length) q.from = { ...S.suppliers[0] }; return q; };
+  function open(r) {
+    S.q = r ? cleanQuote(r.quote) : fresh(); S.version = r ? r.version : 0; S.link = r ? r.link : null;
+    const c = (r && r.contract) || {}; S.tpl = c.tpl || (S.templates[0] ? S.templates[0].name : ''); S.typed = c.values || {};
+    S.dirty = S.cdirty = false; S.next = S.file = null; if (!r) S.tab = 'quote'; draw();
+  }
+
+  // ── 자동완성 (work 공용 Autocomplete) ──
+  host.ac.register('quoteStore', {
+    search: (q) => host.searchStores(q), emptyMessage: '목록에 없는 곳이에요. 적은 이름 그대로 쓸 수 있어요',
+    renderItem: (s) => `<div class="qt-opt"><span><b>${esc(s.name)}</b><small>${esc(s.addr || s.address || '')}</small></span></div>`,
+    onPick: (s) => { S.q.to.name = s.name || ''; S.q.storeId = String(s.id || ''); $('#quoteStoreInput-q').value = S.q.to.name; host.ac.hide('quoteStore', 'q'); touch(); },
+  });
+  const find = (q, onlyPhoto) => {
+    const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return S.items.filter((x) => (!onlyPhoto || x.photo) && w.every((t) => `${x.name} ${x.spec} ${x.category} ${x.maker || ''} ${x.model || ''}`.toLowerCase().includes(t)))
+      .sort((a, b) => (b.price != null) - (a.price != null) || !!b.photo - !!a.photo);
+  };
+  const thumb = (x) => (x && x.photo ? `<img data-pic="${esc(x.photo.url)}" alt="">` : '<i></i>');
+  const opt = (x) => `<div class="qt-opt">${thumb(x)}<span><b>${esc(x.name)}</b><small>${esc([x.category, x.spec].filter(Boolean).join(' · '))}</small></span><em>${x.price == null ? '판매가 없음' : won(x.price) + '원'}</em></div>`;
+  host.ac.register('quoteItem', {
+    search: (q) => find(q), renderItem: opt, maxItems: 30, emptyMessage: '찾는 장비가 없어요. 직접 입력을 눌러 주세요',
+    onPick: (x) => { S.q.items.push({ ref: x.ref, name: x.name, spec: x.spec, qty: 1, price: x.price, photo: x.photo ? x.ref : null }); $('#quoteItemInput-q').value = ''; host.ac.hide('quoteItem', 'q'); rows(); touch(); },
+  });
+  host.ac.register('quotePhoto', {
+    search: (q) => find(q, true), renderItem: opt, maxItems: 30, emptyMessage: '사진이 있는 상품이 없어요. 상품 목록에서 먼저 올려 주세요',
+    onPick: (x, i) => { const it = S.q.items[i]; if (it) it.photo = x.ref; rows(); touch(); },
+  });
+
+  // ── 그리기 ──
+  function draw() {
+    const q = S.q, today_ = today();
+    el.innerHTML = `
+    <div class="qt-bar"><button class="btn btn-primary btn-sm" data-do="new">새 견적</button>
+      <button class="btn btn-outline btn-sm" data-do="tab" data-tab="list" aria-pressed="${S.tab === 'list'}">저장한 견적 ${S.list.length}</button>
+      <button class="btn btn-outline btn-sm" data-do="tab" data-tab="quote" aria-pressed="${S.tab === 'quote'}">견적서</button>
+      <button class="btn btn-outline btn-sm" data-do="tab" data-tab="contract" aria-pressed="${S.tab === 'contract'}">계약서</button>
+      ${S.admin ? `<button class="btn btn-outline btn-sm" data-do="tab" data-tab="set" aria-pressed="${S.tab === 'set'}">회사·계약서 양식</button>` : ''}
+      <b class="qt-now">${q.no ? `${esc(q.no)} ${esc(q.to.name)}` : '새 견적'}</b></div>
+    <div id="qtSay" class="qt-say" role="status"></div>
+    ${S.tab === 'list' ? listHtml(today_) : S.tab === 'contract' ? contractHtml() : S.tab === 'set' ? setHtml() : quoteHtml()}`;
+    if (S.tab === 'quote') { rows(); preview(); } else if (S.tab === 'contract') contractView();
+  }
+  const listHtml = (d) => `<div class="card qt-pad"><input type="search" id="qtFind" placeholder="매장, 견적번호, 담당 검색" value="${esc(S.find)}"><div id="qtList">${listRows(d)}</div></div>`;
+  function listRows(d) {
+    const w = S.find.trim().toLowerCase(), hit = S.list.filter((x) => `${x.to} ${x.no} ${x.by}`.toLowerCase().includes(w));
+    return hit.length ? hit.map((x) => `<button class="qt-li" data-do="open" data-id="${esc(x.id)}"><b>${esc(x.to || '받는 분 없음')}</b><span>${esc(x.no)}</span><span>${esc(x.date)} 견적</span>
+      <span class="${x.valid < d ? 'off' : ''}">${x.valid < d ? '유효기간 지남' : esc(x.valid) + '까지'}</span><span>${x.link ? '고객 링크 열림' : ''}</span><span>${esc(x.by)}</span><strong>${won(x.total)}원</strong></button>`).join('') : '<p class="qt-none">저장한 견적이 없어요</p>';
+  }
+  function quoteHtml() {
+    const q = S.q;
+    const f = (id, label, v, w, more = '') => `<label style="width:${w}">${label}<input id="${id}" value="${esc(v)}" ${more}></label>`;
+    return `<div class="qt-two"><div class="card qt-pad">
+      <div class="qt-f">
+        <label class="qt-ac" style="flex:1 1 220px">받는 분<input id="quoteStoreInput-q" autocomplete="off" placeholder="매장 이름을 검색하거나 그대로 적기" value="${esc(q.to.name)}" data-ac="quoteStore"><span id="quoteStoreSuggest-q" class="qt-sug" style="display:none"></span></label>
+        ${f('qtPerson', '받는 분 성함', q.to.person, '110px')}
+        <label style="flex:1 1 190px">견적 내는 회사<select id="qtFrom">${S.suppliers.some((s) => s.name === q.from.name) ? '' : `<option value="">${esc(q.from.name || (S.suppliers.length ? '골라 주세요' : '등록된 회사가 없어요'))}</option>`}${S.suppliers.map((s, i) => `<option value="${i}" ${s.name === q.from.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        ${f('qtDate', '견적일', q.date, '140px', 'type="date"')}${f('qtValid', `유효기간 (${VALID_DAYS}일 기본)`, q.valid, '150px', 'type="date"')}
+        ${f('qtStaff', '담당', q.staff.name, '90px')}${f('qtStaffTel', '담당 전화', q.staff.phone, '130px', 'inputmode="tel"')}
+        <label style="width:130px">부가세<select id="qtVat"><option value="별도">단가에 더하기</option><option value="포함" ${q.vat === '포함' ? 'selected' : ''}>단가에 들어 있음</option></select></label>
+      </div>
+      <div class="qt-add"><span class="qt-ac"><input id="quoteItemInput-q" autocomplete="off" placeholder="장비 이름, 모델로 검색해서 넣기" aria-label="장비 검색" data-ac="quoteItem"><span id="quoteItemSuggest-q" class="qt-sug" style="display:none"></span></span><button class="btn btn-outline btn-sm" data-do="blank">직접 입력</button></div>
+      <div id="qtRows"></div>
+      <label class="qt-memo">비고 (고객에게 보여요)<textarea id="qtMemo" rows="3" placeholder="예: 설치비 포함, 설치는 계약 후 7일 안">${esc(q.memo)}</textarea></label>
+    </div>
+    <div class="card qt-pad"><div id="qtAct"></div><div id="qtPages" class="qt-pages" aria-label="견적서 미리보기"></div></div></div>`;
+  }
+  function rows() {
+    const box = $('#qtRows'); if (!box) return;
+    box.innerHTML = S.q.items.map((x, i) => {
+      const p = x.photo && by.get(x.photo), hold = p && p.photo && !p.photo.out;
+      return `<div class="qt-row" data-i="${i}"><div class="qt-ph qt-ac"><button data-do="pic" title="사진 바꾸기" aria-label="${esc(x.name)} 사진 바꾸기">${p && p.photo ? thumb(p) : '<span>사진<br>고르기</span>'}</button>
+          <span class="qt-pick" hidden><input id="quotePhotoInput-${i}" autocomplete="off" placeholder="사진 있는 상품 검색" data-ac="quotePhoto" data-key="${i}">${x.photo ? '<button class="btn btn-outline btn-sm" data-do="nopic">사진 빼기</button>' : ''}<span id="quotePhotoSuggest-${i}" class="qt-sug" style="display:none"></span></span></div>
+        <div class="qt-nm"><input data-k="name" value="${esc(x.name)}" placeholder="품목 이름" aria-label="품목 이름"><input data-k="spec" value="${esc(x.spec)}" placeholder="규격이나 설명" aria-label="규격이나 설명">${hold ? '<small class="warn">사용 허락을 확인하지 못한 사진이라 고객 견적서에는 빠져요</small>' : ''}</div>
+        <label>수량<input data-k="qty" inputmode="numeric" value="${won(x.qty)}"></label><label>단가<input data-k="price" inputmode="numeric" value="${x.price == null ? '' : won(x.price)}" placeholder="적어 주세요" class="${x.price == null ? 'need' : ''}"></label>
+        <strong>${x.price == null ? '' : won(x.price * x.qty) + '원'}</strong>
+        <span class="qt-mv"><button data-do="up" aria-label="위로" ${i ? '' : 'disabled'}>▲</button><button data-do="del" aria-label="${esc(x.name)} 빼기">✕</button></span></div>`;
+    }).join('') || '<p class="qt-none">위에서 장비를 검색해 넣어 주세요</p>';
+    thumbs(box);
+  }
+  function actions() {
+    const box = $('#qtAct'); if (!box) return;
+    const gap = missing(S.q), t = totals(S.q), off = S.busy ? 'disabled' : '', l = S.link;
+    const live = l && l.until > Date.now();
+    box.innerHTML = `<div class="qt-sum"><span>합계, 부가세 포함</span><b>${won(t.total)}원</b></div>
+      ${gap.length ? `<p class="qt-gap">아직 비어 있어요: ${esc(gap.join(', '))}</p>` : ''}
+      <div class="qt-btns"><button class="btn btn-outline" data-do="save" ${off}>${S.dirty || !S.q.id ? '저장' : '저장됨'}</button>
+        <button class="btn btn-primary" data-do="pdf" ${off} ${gap.length ? 'disabled' : ''}>PDF 파일 만들기</button>
+        ${live ? '' : `<button class="btn btn-primary" data-do="link" ${off} ${gap.length ? 'disabled' : ''}>고객 링크 만들기</button>`}
+        <button class="btn btn-outline" data-do="tocontract" ${off} ${gap.length ? 'disabled' : ''}>계약서 만들기</button>
+        ${S.q.id ? `<button class="btn btn-outline qt-end" data-do="remove" ${off}>${S.sure === 'remove' ? '한 번 더 누르면 지워요' : '지우기'}</button>` : ''}</div>
+      ${S.file ? `<div class="qt-link"><b>${esc(S.file.name)}</b><div class="qt-btns">${host.canShare(S.file) ? '<button class="btn btn-primary btn-sm" data-do="sendfile">카톡·문자로 파일 보내기</button>' : ''}<button class="btn btn-outline btn-sm" data-do="savefile">이 기기에 저장</button></div></div>` : ''}
+      ${l ? `<div class="qt-link"><b>${live ? '고객 링크가 열려 있어요' : '유효기간이 지나 고객 링크가 닫혔어요'}</b><small>${live ? `주소를 아는 사람은 누구나 ${dayText(today(l.until))}까지 볼 수 있어요` : '날짜를 고치고 새 링크를 만들어 주세요'}</small>
+        ${live ? `<input readonly value="${esc(host.linkUrl(l.token))}" aria-label="고객 링크 주소">` : ''}
+        ${live && (l.stale || S.dirty) ? '<p class="qt-gap">고친 내용은 아직 링크에 없어요. 고객은 전에 보낸 내용을 봐요.</p>' : ''}
+        <div class="qt-btns">${live ? `${host.canShare() ? '<button class="btn btn-primary btn-sm" data-do="send">카톡·문자로 링크 보내기</button>' : ''}<button class="btn btn-outline btn-sm" data-do="copy">주소 복사</button>${l.stale || S.dirty ? `<button class="btn btn-outline btn-sm" data-do="link" ${off} ${gap.length ? 'disabled' : ''}>고친 내용을 링크에 반영</button>` : ''}` : ''}
+        <button class="btn btn-outline btn-sm" data-do="unlink" ${off}>${S.sure === 'unlink' ? '한 번 더 누르면 끊어요' : '링크 끊기'}</button></div></div>` : ''}`;
+  }
+  let timer = 0;
+  const preview = () => { actions(); clearTimeout(timer); timer = setTimeout(paint, 200); };
+  async function photos(d) {
+    return Promise.all(d.items.map((x, i) => {
+      if (!x.photo) return null; const u = by.get(S.q.items[i].photo).photo.url;
+      if (!pics.has(u)) pics.set(u, host.photo(u).then(toImage, () => null)); return pics.get(u);
+    }));
+  }
+  async function paint() {
+    const d = doc(), im = await photos(d), box = $('#qtPages'); if (!box) return;
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    const pages = drawPages(d, im); pages.forEach((c, i) => { c.setAttribute('role', 'img'); c.setAttribute('aria-label', `견적서 ${i + 1}쪽`); }); box.replaceChildren(...pages);
+  }
+  function thumbs(root) { root.querySelectorAll('img[data-pic]').forEach(async (im) => { const u = im.dataset.pic; im.removeAttribute('data-pic'); const b = await host.photo(u).catch(() => null); if (b) im.src = URL.createObjectURL(b); else im.replaceWith(document.createElement('i')); }); }
+
+  // ── 계약서 ──
+  const tplNow = () => S.templates.find((t) => t.name === S.tpl) || S.templates[0];
+  function auto() {
+    const s = (S.q.storeId && host.store && host.store(S.q.storeId)) || {}, biz = String(s.bizNo || s.biz || '');
+    return { ...fromQuote(S.q, totals(S.q).total), 오늘: today(), 갑_사업자번호: biz, 갑_대표: s.ceo || '', 갑_주소: s.address || s.addr || '', 갑_전화: s.tel || s.phone || '',
+      갑_구분: /^\d{3}-?8\d/.test(biz) ? '법인' : '' };
+  }
+  function contractHtml() {
+    if (!S.q.id || S.dirty) return `<div class="card qt-pad"><p class="qt-none">견적을 저장하면 그 내용으로 계약서를 만들 수 있어요</p></div>`;
+    if (!S.templates.length) return `<div class="card qt-pad"><p class="qt-none">등록된 계약서 양식이 없어요. 관리자가 회사·계약서 양식에서 넣을 수 있어요</p></div>`;
+    const t = tplNow(), v = valuesOf(t, auto(), S.typed);
+    return `<div class="qt-two"><div class="card qt-pad"><div class="qt-f"><label style="flex:1 1 200px">계약서 종류<select id="qtTpl">${S.templates.map((x) => `<option ${x === t ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label></div>
+      <div class="qt-f" id="qtFields">${t.fields.filter((f) => holds(f.when, v)).map((f) => `<label style="width:${f.type === '긴글' || /주소/.test(f.label) ? '100%' : '172px'}">${esc(f.label)}${f.options ? `<select data-c="${esc(f.key)}">${f.options.map((o) => `<option ${o === v[f.key] ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+        : f.type === '긴글' ? `<textarea data-c="${esc(f.key)}" rows="2">${esc(v[f.key])}</textarea>` : `<input data-c="${esc(f.key)}" ${f.type === '날짜' ? 'type="date"' : f.type === '숫자' ? 'inputmode="numeric" data-n' : ''} value="${esc(f.type === '숫자' ? numText(v[f.key]) : v[f.key])}">`}</label>`).join('')}</div>
+      ${t.notes.length ? `<div class="qt-note"><b>직원만 보는 확인할 점</b><ul>${t.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
+      <div class="card qt-pad"><div id="qtCAct"></div><div id="qtPaper" class="qt-paper"></div></div></div>`;
+  }
+  const contract = () => { const t = tplNow(); return { t, ...fill(t, valuesOf(t, auto(), S.typed)) }; };
+  function contractView() {
+    const box = $('#qtPaper'); if (!box) return;
+    const { t, blocks, empty, wrong } = contract();
+    $('#qtCAct').innerHTML = `${wrong.length ? `<p class="qt-gap">${esc(wrong.join(', '))}</p>` : ''}${empty.length ? `<p class="qt-gap">빈칸으로 나가요: ${esc(empty.join(', '))}</p>` : ''}
+      <div class="qt-btns"><button class="btn btn-outline" data-do="csave" ${S.busy ? 'disabled' : ''}>${S.cdirty ? '적은 값 저장' : '저장됨'}</button><button class="btn btn-primary" data-do="cdoc" ${S.busy || wrong.length ? 'disabled' : ''}>계약서 파일 받기 (.doc)</button></div>`;
+    let h = t.draft ? `<p class="qt-draft">${esc(t.draft)}</p>` : '', tr = false;
+    for (const b of blocks) {
+      if (tr && b.t !== 'tr') { h += '</table>'; tr = false; }
+      if (b.t === 'tr') { if (!tr) { h += '<table>'; tr = true; } h += `<tr>${b.cells.map((c, i) => `<td${i === b.cells.length - 1 && i < 3 ? ` colspan="${4 - i}"` : ''}>${esc(c)}</td>`).join('')}</tr>`; }
+      else h += b.t === 'title' ? `<h3>${esc(b.s)}</h3>` : b.t === 'h' ? `<h4>${esc(b.s)}</h4>` : `<p class="${b.t}">${esc(b.s)}</p>`;
+    }
+    box.innerHTML = h + (tr ? '</table>' : '');
+  }
+
+  // ── 관리자: 견적 내는 회사, 계약서 양식 ──
+  const setHtml = () => `<div class="card qt-pad"><h3>견적 내는 회사</h3><div id="qtSup">${[...S.suppliers, {}].map((s) => `<div class="qt-f qt-supr">${FROM_KEYS.map((k) => `<label style="width:${k === 'address' || k === 'account' ? '260px' : '150px'}">${FROM_LABEL[k]}<input data-s="${k}" value="${esc(s[k])}"></label>`).join('')}</div>`).join('')}</div>
+      <p class="qt-none">상호를 지우고 저장하면 그 회사가 빠져요. 이미 저장한 견적은 그대로예요.</p>
+      <h3>계약서 양식</h3><div id="qtTpls">${[...(S.src || []), ''].map((t, i) => `<details ${t ? '' : 'class="add"'}><summary>${esc(t ? (parseTemplate(t) || { name: '읽지 못한 양식' }).name : '양식 더하기')}</summary><textarea data-t rows="16" spellcheck="false" aria-label="계약서 양식 ${i + 1}">${esc(t)}</textarea></details>`).join('')}</div>
+      <div class="qt-btns"><button class="btn btn-primary" data-do="setsave">저장</button><label class="btn btn-outline qt-file">설정 파일 불러오기<input type="file" id="qtSetFile" accept=".json,application/json"></label></div></div>`;
+
+  // ── 움직임 ──
+  const say = (s, bad) => { const b = $('#qtSay'); if (b) { b.textContent = s; b.classList.toggle('bad', !!bad); } };
+  function touch() { S.dirty = true; S.file = null; S.sure = ''; preview(); }
+  async function run(fn, done) {
+    if (S.busy) return; S.busy = true; S.sure = ''; actions(); say('');
+    let m = done, bad = false; try { const r = await fn(); if (typeof r === 'string') m = r; } catch (e) { m = e.message || '저장하지 못했어요. 다시 눌러 주세요'; bad = true; }
+    S.busy = false; if (S.tab === 'contract') contractView(); else actions(); say(m || '', bad);
+  }
+  const got = (r) => { S.q.id = r.quote.id; S.q.no = r.quote.no; S.version = r.version; S.link = r.link; };
+  async function save() {
+    if (!S.dirty && S.q.id) return;
+    const sent = JSON.stringify(S.q), was = S.q, r = await host.api('/api/quotes', { op: 'save', quote: S.q, version: S.version });
+    if (S.q !== was) return;
+    S.dirty = JSON.stringify(S.q) !== sent; got(r); $('.qt-now').textContent = `${S.q.no} ${S.q.to.name}`; preview();
+    host.api('/api/quotes').then((x) => { S.list = x.list; const b = el.querySelector('[data-tab=list]'); if (b) b.textContent = '저장한 견적 ' + S.list.length; }, () => {});
+  }
+  const leave = (go) => { if (!(S.dirty && (S.q.id || S.q.items.length || S.q.to.name)) && !S.cdirty) return go(); S.next = go; const b = $('#qtSay'); b.className = 'qt-say bad'; b.innerHTML = '저장하지 않은 내용이 있어요 <button class="btn btn-primary btn-sm" data-do="keep">저장하고 넘어가기</button> <button class="btn btn-outline btn-sm" data-do="drop">버리고 넘어가기</button>'; };
+  const share = (d) => host.share(d).then(() => {}, (e) => { if (!e || e.name !== 'AbortError') say('보내기 창을 열지 못했어요. 주소 복사나 저장을 눌러 주세요', true); });
+  const csave = async () => { const r = await host.api('/api/quotes', { op: 'contract', id: S.q.id, contract: { tpl: tplNow().name, values: S.typed } }); S.cdirty = false; return r; };
+
+  const DO = {
+    new: () => leave(() => open(null)),
+    open: (b) => leave(async () => { try { const r = await host.api('/api/quotes?id=' + encodeURIComponent(b.dataset.id)); S.tab = 'quote'; open(r); } catch (e) { say(e.message, true); } }),
+    tab: (b) => { S.tab = b.dataset.tab; draw(); },
+    keep: () => run(async () => { if (S.cdirty) await csave(); await save(); const go = S.next; S.next = null; S.dirty = false; if (go) setTimeout(go); }),
+    drop: () => { const go = S.next; S.dirty = S.cdirty = false; S.next = null; if (go) go(); },
+    blank: () => { S.q.items.push({ ref: '', name: '', spec: '', qty: 1, price: null, photo: null }); rows(); touch(); $(`.qt-row[data-i="${S.q.items.length - 1}"] [data-k=name]`).focus(); },
+    del: (b, i) => { S.q.items.splice(i, 1); rows(); touch(); }, up: (b, i) => { S.q.items.splice(i - 1, 0, S.q.items.splice(i, 1)[0]); rows(); touch(); },
+    pic: (b) => { const p = b.nextElementSibling; p.hidden = !p.hidden; if (!p.hidden) p.querySelector('input').focus(); }, nopic: (b, i) => { S.q.items[i].photo = null; rows(); touch(); },
+    save: () => run(save, '저장했어요'),
+    // 공유창은 누른 그 순간에만 열 수 있다(사파리) → 파일을 먼저 만들어 두고, 보내기는 따로 누른다
+    pdf: () => run(async () => { await save(); const d = doc(); S.file = new File([await pdfFile(drawPages(d, await photos(d)))], fileName(d), { type: 'application/pdf' }); return '파일을 만들었어요. 보내거나 저장해 주세요'; }),
+    sendfile: () => share({ files: [S.file], title: S.file.name }),
+    savefile: () => run(async () => (await host.save(S.file, S.file.name)) || '이 기기에 저장했어요'),
+    send: () => share({ title: '견적서', text: `${S.q.to.name} 견적서예요. ${dayText(today(S.link.until))}까지 볼 수 있어요. ${S.q.from.name}`, url: host.linkUrl(S.link.token) }),
+    link: () => run(async () => { await save(); const had = S.link; got(await host.api('/api/quotes', { op: 'link', id: S.q.id, version: S.version })); preview(); return had && had.until > Date.now() ? '고친 내용을 링크에 반영했어요' : '고객 링크를 만들었어요. 아래에서 보내 주세요'; }),
+    copy: () => run(async () => { await host.copy(host.linkUrl(S.link.token)); return '주소를 복사했어요'; }),
+    unlink: () => { if (S.sure !== 'unlink') { S.sure = 'unlink'; actions(); return; } run(async () => { const r = await host.api('/api/quotes', { op: 'unlink', id: S.q.id }); S.link = r.link; }, '링크를 끊었어요. 그 주소로는 이제 못 열어요'); },
+    remove: () => { if (S.sure !== 'remove') { S.sure = 'remove'; actions(); return; } run(async () => { await host.api('/api/quotes', { op: 'remove', id: S.q.id }); S.list = S.list.filter((x) => x.id !== S.q.id); setTimeout(() => { open(null); say('견적을 지우고 고객 링크도 끊었어요'); }); }); },
+    tocontract: () => run(async () => { await save(); S.tab = 'contract'; setTimeout(draw); }),
+    csave: () => run(csave, '계약서에 적은 값을 저장했어요'),
+    cdoc: () => run(async () => { await csave(); const { t, blocks } = contract(), d = today().replace(/-/g, '').slice(2); return (await host.save(docFile(blocks, t.draft), `${S.q.to.name}_${d}.doc`.replace(/[\\/:*?"<>|\s]+/g, '_'))) || '계약서 파일을 만들었어요. 워드나 한글로 열어 확인해 주세요'; }),
+    setsave: () => run(async () => {
+      const suppliers = [...el.querySelectorAll('.qt-supr')].map((r) => Object.fromEntries([...r.querySelectorAll('[data-s]')].map((i) => [i.dataset.s, i.value])));
+      const templates = [...el.querySelectorAll('[data-t]')].map((x) => x.value).filter((x) => x.trim()); const bad = templates.find((x) => !parseTemplate(x));
+      if (bad) throw new Error('읽지 못한 계약서 양식이 있어요. 첫 줄의 @이름과 --- 줄을 확인해 주세요');
+      take(await host.api('/api/quotes', { op: 'settings', suppliers, templates })); if (!S.q.from.name && S.suppliers[0]) S.q.from = { ...S.suppliers[0] };
+      setTimeout(() => { draw(); say('저장했어요'); });
+    }),
+  };
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (!b || !el.contains(b) || b.disabled) return; const r = b.closest('.qt-row'); DO[b.dataset.do](b, r ? +r.dataset.i : -1); });
+  for (const ev of ['input', 'focusin']) el.addEventListener(ev, (e) => { const k = e.target.dataset.ac; if (k) { host.ac.live(k, e.target.dataset.key || 'q', e.target); thumbs(el); } });
+  el.addEventListener('keydown', (e) => { const k = e.target.dataset.ac; if (k && !e.isComposing) { host.ac.key(k, e.target.dataset.key || 'q', e); thumbs(el); } });
+  el.addEventListener('focusout', (e) => { const k = e.target.dataset.ac; if (k) setTimeout(() => host.ac.hide(k, e.target.dataset.key || 'q'), 200); });
+  el.addEventListener('input', (e) => {
+    const t = e.target, q = S.q, v = t.value, r = t.closest('.qt-row');
+    if (t.dataset.n !== undefined || t.dataset.k === 'qty' || t.dataset.k === 'price') t.value = numText(v);
+    if (t.id === 'qtFind') { S.find = v; $('#qtList').innerHTML = listRows(today()); return; }
+    if (t.dataset.c) {
+      S.typed[t.dataset.c] = t.dataset.n !== undefined ? v.replace(/[^0-9]/g, '') : v; S.cdirty = true;
+      if (t.tagName === 'SELECT') { draw(); const s = $(`[data-c="${t.dataset.c}"]`); if (s) s.focus(); } else contractView(); return;
+    }
+    if (r && t.dataset.k) {
+      const x = q.items[+r.dataset.i], k = t.dataset.k, n = v.replace(/[^0-9]/g, '');
+      x[k] = k === 'price' ? (n === '' ? null : Number(n)) : k === 'qty' ? Number(n) : v;
+      if (k === 'price') t.classList.toggle('need', n === ''); r.querySelector('strong').textContent = x.price == null ? '' : won(x.price * x.qty) + '원'; touch(); return;
+    }
+    const set = { 'quoteStoreInput-q': () => { q.to.name = v; q.storeId = ''; }, qtPerson: () => { q.to.person = v; }, qtStaff: () => { q.staff.name = v; }, qtStaffTel: () => { q.staff.phone = v; }, qtMemo: () => { q.memo = v; }, qtVat: () => { q.vat = v; },
+      qtFrom: () => { if (S.suppliers[v]) q.from = { ...S.suppliers[v] }; }, qtValid: () => { if (v) q.valid = v; },
+      qtDate: () => { if (!v) return; q.date = v; q.valid = addDays(v, VALID_DAYS); $('#qtValid').value = q.valid; } }[t.id];
+    if (set) { set(); touch(); }
+  });
+  el.addEventListener('change', async (e) => {
+    if (e.target.id === 'qtTpl') { S.tpl = e.target.value; S.cdirty = true; draw(); }
+    if (e.target.id === 'qtSetFile' && e.target.files[0]) {
+      try { const j = JSON.parse(await e.target.files[0].text()); if (Array.isArray(j.suppliers)) S.suppliers = j.suppliers; if (Array.isArray(j.templates)) S.src = j.templates; draw(); say('파일을 읽었어요. 확인하고 저장을 눌러 주세요'); } catch (_) { say('읽지 못한 파일이에요', true); }
+    }
+  });
+  open(null);
+}

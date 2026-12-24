@@ -169,26 +169,36 @@
   }
 
   /* ───────────── 데이터 레이어 (localStorage + cloud) ───────────── */
+  // 저장공간이 모자라 localStorage 쓰기가 실패해도 이번 화면에서는 받은 데이터를 그대로 쓴다 (모바일 _memDocs 와 같은 방식)
+  const _mem = {};                 // 저장에 실패한 키 → 원문
+  let _sessEtag = '';              // 저장에 실패해도 15초 폴링마다 전체를 다시 받지 않게, 화면이 열린 동안만 기억
+  let _cloudOk = false;            // 이번 접속에서 클라우드 데이터를 한 번이라도 받았는가
+  function _lsWrite(key, val) {    // 반환: 실제로 저장됐는지
+    const s = JSON.stringify(val);
+    try { localStorage.setItem(key, s); delete _mem[key]; return true; }
+    catch (e) {
+      _mem[key] = s;
+      try { localStorage.removeItem(DOCS_ETAG); } catch (_) {}   // 다음 접속에서 304(변경 없음)로 옛 캐시에 머물지 않게
+      console.warn('[eap] 브라우저 저장공간 부족 —', key, s.length);
+      return false;
+    }
+  }
+  function _lsRead(key) { return _mem[key] != null ? _mem[key] : localStorage.getItem(key); }
   function getDocs() {
-    try { return JSON.parse(localStorage.getItem(DOCS_LS) || '[]'); } catch (_) { return []; }
+    try { return JSON.parse(_lsRead(DOCS_LS) || '[]'); } catch (_) { return []; }
   }
-  function _writeDocs(arr) {
-    try {
-      if (window._safeSetItem) window._safeSetItem(DOCS_LS, JSON.stringify(arr));
-      else localStorage.setItem(DOCS_LS, JSON.stringify(arr));
-    } catch (_) {}
-  }
+  function _writeDocs(arr) { return _lsWrite(DOCS_LS, arr); }
   function setDocs(arr) { _writeDocs(arr); schedulePush(); }
   // 자금 거래(tx) — docs 와 동일한 per-id 머지 파이프라인
   const FUND_LS = 'ns_eap_fund';
-  function getFundTx() { try { return JSON.parse(localStorage.getItem(FUND_LS) || '[]'); } catch (_) { return []; } }
-  function _writeFundTx(arr) { try { if (window._safeSetItem) window._safeSetItem(FUND_LS, JSON.stringify(arr)); else localStorage.setItem(FUND_LS, JSON.stringify(arr)); } catch (_) {} }
+  function getFundTx() { try { return JSON.parse(_lsRead(FUND_LS) || '[]'); } catch (_) { return []; } }
+  function _writeFundTx(arr) { return _lsWrite(FUND_LS, arr); }
   function setFundTx(arr) { _writeFundTx(arr); schedulePush(); }
   function getCfg() {
-    try { return JSON.parse(localStorage.getItem(CFG_LS) || '{}'); } catch (_) { return {}; }
+    try { return JSON.parse(_lsRead(CFG_LS) || '{}'); } catch (_) { return {}; }
   }
   function setCfg(c) {
-    try { localStorage.setItem(CFG_LS, JSON.stringify(c)); } catch (_) {}
+    _lsWrite(CFG_LS, c);
     schedulePush(true);
   }
   // config 키별 deep-merge — birth/routes/leave/lineMap 은 하위키 머지(cloud 우선),
@@ -291,7 +301,7 @@
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (res.ok) { try { localStorage.removeItem(DOCS_ETAG); } catch (_) {} }
+      if (res.ok) { _sessEtag = ''; try { localStorage.removeItem(DOCS_ETAG); } catch (_) {} }
     } catch (e) { console.warn('[eap] push 실패', e); }
   }
   EAP._pushNow = (cfgToo) => doPush(cfgToo);
@@ -302,11 +312,12 @@
     if (_syncing) return;
     _syncing = true;
     try {
-      const etag = localStorage.getItem(DOCS_ETAG) || '';
+      // 로컬 사본이 비어 있으면 ETag 를 보내지 않는다 — 304 를 받으면 빈 화면에 갇힌다
+      const etag = (getDocs().length && getCfg().leave) ? (_sessEtag || localStorage.getItem(DOCS_ETAG) || '') : '';
       const res = await fetch('/api/eapproval', { headers: etag ? { 'If-None-Match': etag } : {} });
-      if (res.status === 304) { _syncing = false; return; }
+      if (res.status === 304) { _cloudOk = true; _syncing = false; return; }
       if (!res.ok) { _syncing = false; return; }
-      const newEtag = res.headers.get('ETag'); if (newEtag) localStorage.setItem(DOCS_ETAG, newEtag);
+      const newEtag = res.headers.get('ETag');
       const data = await res.json();
       const cloudDocs = Array.isArray(data.docs) ? data.docs : [];
       const cloudDel = Array.isArray(data.deleted) ? data.deleted : [];
@@ -323,7 +334,7 @@
         const id = String(d.id); const ex = byId.get(id);
         if (!ex || mt(d) >= mt(ex)) byId.set(id, d);
       }
-      _writeDocs([...byId.values()]);
+      const okDocs = _writeDocs([...byId.values()]);
       // fund tx per-id merge by updatedAt (docs 미러, 삭제 레지스트리 존중)
       const cloudFund = Array.isArray(data.fund) ? data.fund : [];
       const fById = new Map();
@@ -333,10 +344,14 @@
         const id = String(t.id); const ex = fById.get(id);
         if (!ex || mt(t) >= mt(ex)) fById.set(id, t);
       }
-      _writeFundTx([...fById.values()]);
+      const okFund = _writeFundTx([...fById.values()]);
       // config — 키별 deep-merge (cloud 값 채택). updatedAt 비교 폐기(서버 ISO ↔ 클라 숫자 불일치 버그).
       const merged = mergeEapCfg(getCfg(), data.config || {});
-      try { localStorage.setItem(CFG_LS, JSON.stringify(merged)); } catch (_) {}
+      const okCfg = _lsWrite(CFG_LS, merged);
+      _cloudOk = true;
+      _sessEtag = newEtag || '';
+      // ETag 는 모두 실제로 저장됐을 때만 남긴다
+      if (newEtag && okDocs && okFund && okCfg) { try { localStorage.setItem(DOCS_ETAG, newEtag); } catch (_) {} }
       ensureSeed();
       if (isScreenActive()) renderTab(true);
     } catch (e) { console.warn('[eap] sync 실패', e); }
@@ -350,7 +365,7 @@
     if (Array.isArray(cfg.tpl) && cfg.tpl.length) return;
     cfg.tpl = SEED_TPLS();
     cfg.updatedAt = Date.now();
-    try { localStorage.setItem(CFG_LS, JSON.stringify(cfg)); } catch (_) {}
+    _lsWrite(CFG_LS, cfg);
     schedulePush(true);
   }
   // 기존 cfg 양식 라벨 마이그레이션 (지출결의서 '작성 일자' → '지급 일자')
@@ -374,7 +389,7 @@
         changed = true;
       }
     }
-    if (changed) { cfg.updatedAt = Date.now(); try { localStorage.setItem(CFG_LS, JSON.stringify(cfg)); } catch (_) {} schedulePush(true); }
+    if (changed) { cfg.updatedAt = Date.now(); _lsWrite(CFG_LS, cfg); schedulePush(true); }
   }
   function SEED_TPLS() {
     return [
@@ -1475,6 +1490,7 @@
   function renderLeave() {
     const me = ME();
     const lv = getLeave(me);
+    const noData = !_cloudOk && !getCfg().leave;   // 아직 못 받았는데 0 으로 보이면 지워진 것처럼 보인다
     const pct = lv.total ? Math.min(100, Math.round((lv.used / lv.total) * 100)) : 0;
     const myDocs = getDocs().filter(d => d.kind === 'leave' && d.drafter === me).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const canEdit = canEditLeave();
@@ -1486,7 +1502,7 @@
         <td>${l.total}</td><td>${l.manual}</td><td>${l.docUsed}</td><td><b style="color:#16A34A">${l.remain}</b></td>
         ${canEdit ? `<td><button class="eap-btn eap-btn-o eap-btn-sm" onclick="EAP.openLeaveEdit(${J(n)})">✏️</button></td>` : ''}</tr>`;
     }).join('') : '';
-    return `
+    return `${noData ? '<div class="eap-warn" style="background:#FEF3C7;color:#92400E;padding:8px 12px;border-radius:6px;font-size:12px;margin-bottom:8px">연차 데이터를 아직 불러오지 못했어요. 아래 숫자는 실제 값이 아니에요. 잠시 뒤 새로고침해 주세요.</div>' : ''}
       <div class="eap-bar"><div></div><button class="eap-btn eap-btn-p" onclick="EAP.openDraft('t-leave')">🌴 연차 신청</button></div>
       <div class="eap-lvcards">
         <div class="eap-lv"><div class="v">${lv.total}</div><div class="l">부여</div></div>
@@ -1526,6 +1542,7 @@
   };
   EAP.openLeaveEdit = function (n) {
     if (!canEditLeave()) { toast('연차 편집 권한이 없습니다'); return; }
+    if (!_cloudOk) { toast('연차 데이터를 불러온 뒤에 편집할 수 있어요. 새로고침해 주세요'); return; }   // 빈 값으로 덮어쓰기 방지
     const l = getLeave(n);
     const html = `<div class="eap-modal">
       <div class="eap-mhead"><h3>🌴 ${esc(n)} 연차 일수</h3><button class="eap-x" onclick="EAP.closeModal()">✕</button></div>
@@ -1539,6 +1556,7 @@
   };
   EAP.saveLeaveEdit = function (n) {
     if (!canEditLeave()) { toast('연차 편집 권한이 없습니다'); return; }
+    if (!_cloudOk) { toast('연차 데이터를 불러온 뒤에 편집할 수 있어요. 새로고침해 주세요'); return; }   // 빈 값으로 덮어쓰기 방지
     const total = Number(String((document.getElementById('eapLvTotal') || {}).value || '0').replace(/,/g, '')) || 0;
     const manual = Number(String((document.getElementById('eapLvManual') || {}).value || '0').replace(/,/g, '')) || 0;
     const manualDate = String((document.getElementById('eapLvManualDate') || {}).value || '') || '2026-07-01';
@@ -1875,7 +1893,7 @@
     if (!f.openingDate) f.openingDate = kstDate();
     if (!f.closings) f.closings = {};
     c.fund = f; c.updatedAt = Date.now();
-    try { localStorage.setItem(CFG_LS, JSON.stringify(c)); } catch (_) {}
+    _lsWrite(CFG_LS, c);
     schedulePush(true);
   }
   // 타임존 안전 날짜 가감 (UTC 기준 산술 — KST 브라우저에서도 어긋나지 않음)

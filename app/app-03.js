@@ -2683,76 +2683,14 @@
   /* ══════════════════════════════════════════════
      QUOTE SCREEN — 견적 화면
   ══════════════════════════════════════════════ */
-  const QUOTE_ITEMS_DATA = [
-    { name:'POS 일체형 PC',      spec:'Intel N5095 / 15.6" 터치',    unit:1100000, qty:5 },
-    { name:'서버용 PC',           spec:'Ryzen5 4650G / SSD 256G',      unit:700000,  qty:1 },
-    { name:'고정스캐너 마젤란 8100', spec:'360° 전방향 인식',          unit:1200000, qty:2 },
-    { name:'영수프린터 SRP-330',  spec:'58mm 감열지',                  unit:250000,  qty:5 },
-    { name:'전자저울 SM-100',     spec:'라벨 프린터 내장',              unit:650000,  qty:3 },
-    { name:'설치 / 데이터 이관',  spec:'1년 무상 AS 포함',             unit:1500000, qty:1 },
-  ];
-
-  function renderQuote() {
-    const list = document.getElementById('quoteItemList');
-    const summary = document.getElementById('quoteSummary');
-    if (!list || !summary) return;
-
-    let subtotal = 0;
-    list.innerHTML = QUOTE_ITEMS_DATA.map((it, idx) => {
-      const lineTotal = it.unit * it.qty;
-      subtotal += lineTotal;
-      return `
-        <div class="quote-item" style="display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--gray-200)">
-          <div style="flex:1; min-width:0">
-            <div style="font-weight:700; font-size:13.5px">${it.name}</div>
-            <div style="font-size:11px; color:var(--text-secondary); margin-top:2px">${it.spec}</div>
-          </div>
-          <div style="display:flex; align-items:center; gap:0; border:1px solid var(--gray-200); border-radius:8px; overflow:hidden; flex-shrink:0">
-            <button onclick="changeQty(${idx},-1)" style="width:28px; height:28px; border:0; background:var(--gray-50); cursor:pointer; font-size:14px; color:var(--text-secondary)">−</button>
-            <span style="width:32px; text-align:center; font-size:13px; font-weight:700; font-variant-numeric:tabular-nums">${it.qty}</span>
-            <button onclick="changeQty(${idx},+1)" style="width:28px; height:28px; border:0; background:var(--gray-50); cursor:pointer; font-size:14px; color:var(--text-secondary)">＋</button>
-          </div>
-          <div style="width:90px; text-align:right; font-size:12px; color:var(--text-secondary); flex-shrink:0">₩${it.unit.toLocaleString()}</div>
-          <div style="width:100px; text-align:right; font-size:14px; font-weight:700; flex-shrink:0">₩${lineTotal.toLocaleString()}</div>
-          <button onclick="removeQuoteItem(${idx})" style="background:transparent; border:0; color:var(--text-secondary); cursor:pointer; font-size:14px; padding:4px; flex-shrink:0">✕</button>
-        </div>`;
-    }).join('');
-
-    const vat = Math.round(subtotal * 0.1);
-    const total = subtotal + vat;
-    summary.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; font-size:13px">
-        <span style="color:var(--text-secondary)">공급가액</span>
-        <span style="font-weight:600">₩${subtotal.toLocaleString()}</span>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; font-size:13px; border-bottom:1px dashed var(--gray-200)">
-        <span style="color:var(--text-secondary)">부가세 (10%)</span>
-        <span style="font-weight:600">₩${vat.toLocaleString()}</span>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0 4px">
-        <span style="font-size:14px; font-weight:800">합계</span>
-        <span style="font-size:22px; font-weight:900; color:var(--danger)">₩${total.toLocaleString()}</span>
-      </div>`;
-  }
-
-  function changeQty(idx, delta) {
-    QUOTE_ITEMS_DATA[idx].qty = Math.max(0, QUOTE_ITEMS_DATA[idx].qty + delta);
-    renderQuote();
-  }
-
-  function removeQuoteItem(idx) {
-    QUOTE_ITEMS_DATA.splice(idx, 1);
-    renderQuote();
-  }
-
-  function addQuoteItemPrompt() {
-    const name = prompt('품목명을 입력하세요:');
-    if (!name) return;
-    const priceStr = prompt('단가 (원, 숫자만):');
-    const unit = parseInt(priceStr) || 0;
-    if (unit <= 0) { alert('올바른 단가를 입력하세요.'); return; }
-    QUOTE_ITEMS_DATA.push({ name, spec:'', unit, qty:1 });
-    renderQuote();
+  // 2026-12-24: 모형이던 화면을 quote/ 모듈로 바꿈 (docs/QUOTES.md). 화면을 처음 열 때만 불러온다
+  let _quoteStarted = false;
+  async function renderQuote() {
+    const el = document.getElementById('quoteRoot');
+    if (!el || _quoteStarted) return;
+    _quoteStarted = true;
+    try { await (await import('/quote/host.js?v=2026-12-24-quote')).start(el); }
+    catch (e) { _quoteStarted = false; el.textContent = '견적 화면을 불러오지 못했어요. 다시 눌러 주세요'; console.warn('[quote]', e); }
   }
 
   /* ══════════════════════════════════════════════
