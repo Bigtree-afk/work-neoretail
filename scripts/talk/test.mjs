@@ -428,6 +428,11 @@ await t('알림 없이 올리기는 테스트 메신저에서만', async () => {
     }
   } finally { globalThis.fetch = old; }
 });
+await t('매장 찾기: 지역을 앞에 붙인 이름도 하나로 뚜렷하면 찾고, 닫은 매장과 비슷한 이름은 고르지 않음', async () => {
+  const l = [['가온마트 주식회사(물빛 고운동)', '하늘도 물빛시 1'], ['가온마트(바람 솔동)', '하늘도 바람시 2'], ['X가온마트(물빛 고운동)', '하늘도 물빛시 1'], ['(폐업)달빛마트(물빛 고운동)', '물빛시 3'], ['해님마트(물빛점)(바람 솔동)', '바람시 4'], ['가온마트플러스(강변 들동)', '강변시 5']].map(([name, address], i) => ({ id: String(i + 1), name, address })), f = (x) => (C.sureStore(l, x) || {}).id;
+  assert.deepEqual(['물빛 가온마트', '물빛가온마트', '바람 가온마트', '물빛해님마트', '물빛 달빛마트', '강변 가온마트', '하늘도 가온마트', '물빛 솔동 가온마트', '가온마트'].map(f), ['1', '1', '2', '5', undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(C.closedStore({ name: 'xylo마트' }), false);
+});
 // ── 전자결재 (테스트 메신저) ──
 const docs = async (env, body, email = 'a@example.com') => {
   const c = { env, waitUntil, data: { nsUser: { email } }, request: new Request('https://t.invalid/api/talk/docs', body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) };

@@ -417,6 +417,17 @@ export function reportSteps(job, a, text, now) {
   const m = { deposit: { action: 'deposit' }, more: { action: 'more', text }, assign: { action: 'assign', assignee: a.assignee }, ship: { action: 'ship', sendBy: by, date, text } }[a.act];
   return m ? [m, note] : [note];
 }
+/** 문을 닫았거나 안 쓰는 매장 (이름 앞에 X, (x), (폐업) 을 붙여 둔다) */
+export const closedStore = (s) => /^\s*(x(?![a-z])|\(\s*(x|폐업)\s*\))/i.test(s.name || s.storeName || '');
+/** "안산 동화유통", "신촌마마오리" 처럼 지역을 앞에 붙인 이름: 지역은 이름이나 주소에 있고, 나머지는 괄호를 뺀 상호와 똑같아야 한다 */
+function areaStore(stores, said, names) {
+  const ts = String(said).split(/[\s/,()]+/).map(normalizeSearch).filter(Boolean), flat = normalizeSearch(said), cut = [], hit = new Set();
+  for (let i = 1; i < ts.length; i++) cut.push([ts.slice(0, i), ts.slice(i).join('')]);
+  for (let i = 2; i <= 4; i++) cut.push([[flat.slice(0, i)], flat.slice(i)]);
+  const live = stores.filter((s) => !closedStore(s)).map((s) => ({ s, core: names(s).map((n) => normalizeSearch(String(n).replace(/\([^)]*\)/g, ' '))), all: normalizeSearch(names(s).join(' ')) + ' ' + normalizeSearch(s.address || s.addr) }));
+  for (const [area, rest] of cut) if (rest.length >= 2 && area.every((a) => a.length >= 2)) for (const x of live) if (x.core.includes(rest) && area.every((a) => x.all.includes(a))) hit.add(x.s);
+  return [...hit];
+}
 /** 글에 적힌 이름으로 매장 하나를 고른다. 조금이라도 헷갈리면 고르지 않고 사람에게 맡긴다 */
 export function sureStore(stores, said) {
   const key = storeKey(said), q = normalizeSearch(said); if (!key || q.length < 2) return null;
@@ -424,7 +435,8 @@ export function sureStore(stores, said) {
   const one = (l) => (l.length === 1 ? l[0] : null), exact = stores.filter((s) => names(s).some((n) => storeKey(n) === key));
   if (exact.length) return one(exact);
   const near = stores.filter((s) => names(s).some((n) => normalizeSearch(n) === q));
-  if (near.length) return one(near);
+  if (near.length) return one(near.filter((s) => !closedStore(s)));
+  const area = areaStore(stores, said, names); if (area.length) return one(area);
   return q.length < 3 ? null : one(stores.filter((s) => names(s).some((n) => normalizeSearch(n).includes(q))));
 }
 
