@@ -28,6 +28,14 @@
   .pic img { max-width:100%; max-height:100%; object-fit:contain; }
   .np { display:flex; width:100%; height:100%; align-items:center; justify-content:center; background:#F9FAFB; border-radius:8px; color:var(--mute); font-size:12px; }
   .card b { display:block; overflow-wrap:anywhere; } .card span.sub { color:var(--mute); font-size:12px; }
+  .price { display:block; font-weight:700; margin-top:2px; } .warn { display:inline-block; font-style:normal; font-size:12px; color:var(--warn); background:#FEF3C7; border-radius:6px; padding:2px 6px; margin-top:4px; }
+  .note { background:#FEF3C7; border-radius:8px; padding:8px 10px; margin:8px 0; } fieldset { border:0; padding:0; margin:12px 0 0; } legend { font-weight:700; }
+  select { min-height:42px; border:1px solid #D1D5DB; border-radius:8px; background:#fff; padding:0 8px; }
+  .tw { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:12px; } table { border-collapse:collapse; width:100%; min-width:620px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle; } td small { display:block; color:var(--mute); }
+  td input { width:112px; text-align:right; padding:9px 10px; border:1px solid #D1D5DB; border-radius:8px; font-size:16px; } .link { border:0; background:none; padding:0; text-align:left; cursor:pointer; color:var(--ink); font-weight:600; }
+  .seg { display:inline-flex; } .seg button { border:1px solid #D1D5DB; background:#fff; min-height:42px; padding:0 12px; cursor:pointer; white-space:nowrap; } .seg button:first-child { border-radius:8px 0 0 8px; } .seg button:last-child { border-radius:0 8px 8px 0; margin-left:-1px; }
+  .seg button[aria-pressed=true] { background:var(--ink); color:#fff; border-color:var(--ink); }
   .empty { background:#fff; border:1px dashed #D1D5DB; border-radius:12px; padding:36px 16px; text-align:center; color:var(--mute); }
   dialog { border:0; border-radius:14px; padding:0; width:min(560px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); color:var(--ink); }
   dialog::backdrop { background:rgba(26,22,20,.5); } dialog form { padding:18px; }
@@ -47,10 +55,12 @@
   <div class="bar">
     <input type="search" id="q" aria-label="상품 찾기" placeholder="상품명, 모델, 품목코드로 찾기">
     <label class="chk"><input type="checkbox" id="nophoto"> 사진 없는 것만</label>
-    <label class="chk"><input type="checkbox" id="hidden"> 숨긴 것도</label>
+    <label class="chk">보기 <select id="show"><option value="live">안 쓰는 장비 빼고</option><option value="todo">사용 여부를 안 정한 것</option><option value="off">안 쓰는 장비</option><option value="all">모두</option></select></label>
+    <button class="btn" id="tidy" type="button">사용 여부와 가격 정리</button>
+    <button class="btn" id="addBtn" type="button" hidden>상품 추가</button>
     <button class="btn" id="fetchAll" hidden>웹 사진 받아 오기</button>
-    <button class="btn" id="importBtn" hidden>이카운트 품목 들여오기</button>
-    <input type="file" id="file" accept=".csv,.tsv,text/csv" hidden>
+    <button class="btn" id="importBtn" hidden>품목 표 들여오기</button>
+    <input type="file" id="file" accept=".xlsx,.csv,.tsv,text/csv" hidden>
   </div>
   <div class="cats" id="cats" role="group" aria-label="분류"></div>
   <p id="count" aria-live="polite"></p>
@@ -60,6 +70,6 @@
 <div id="toast" role="status"></div>
 <input type="file" id="photoFile" accept="image/*" hidden>
 <script src="/auth-guard.js?v=2026-12-16-server-auth"></script>
-<script type="module" src="/products/products.js?v=2026-12-23"></script>
+<script type="module" src="/products/products.js?v=2026-12-24"></script>
 </body>
 </html>

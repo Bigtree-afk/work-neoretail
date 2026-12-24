@@ -6,7 +6,7 @@ import * as P from '../../functions/_shared/products.js';
 import { onRequestGet, onRequestPost } from '../../functions/api/products.js';
 import { ADMIN_EMAILS } from '../../functions/_shared/auth.js';
 import * as IMG from '../../functions/api/product-image.js';
-import { parseCsv, readProductFile, searchProducts } from '../../products/products-core.js';
+import { parseCsv, readProductFile, rowsToProducts, searchProducts } from '../../products/products-core.js';
 
 function d1() {
   const db = new DatabaseSync(':memory:');
@@ -17,9 +17,9 @@ function d1() {
 }
 const r2 = () => { const m = new Map(); return { m, async put(k, v) { m.set(k, v); }, async get(k) { return m.has(k) ? { body: m.get(k) } : null; } }; };
 const ADMIN = ADMIN_EMAILS[0], STAFF = 'a@example.com';
-const mk = () => ({ JOBS_DB: d1(), NEO_FILES: r2() });
+const mk = () => ({ JOBS_DB: d1(), PRODUCT_PHOTOS: r2() });
 const who = (e) => (e ? { nsUser: { email: e } } : {});
-const get = async (env, e = STAFF, h = {}) => { const r = await onRequestGet({ env, data: who(e), request: new Request('https://t.invalid/api/products', { headers: h }) }); return { s: r.status, tag: r.headers.get('etag'), ...(r.status === 304 ? {} : await r.json()) }; };
+const get = async (env, e = STAFF, h = {}, q = '') => { const r = await onRequestGet({ env, data: who(e), request: new Request('https://t.invalid/api/products' + q, { headers: h }) }); return { s: r.status, tag: r.headers.get('etag'), ...(r.status === 304 ? {} : await r.json()) }; };
 const send = async (env, b, e = ADMIN, type = 'application/json') => { const r = await onRequestPost({ env, data: who(e), request: new Request('https://t.invalid/api/products', { method: 'POST', headers: { 'content-type': type }, body: JSON.stringify(b) }) }); return { s: r.status, ...(await r.json()) }; };
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const img = async (env, q, body, e = ADMIN, type = 'image/jpeg') => { const r = await IMG.onRequestPost({ env, data: who(e), request: new Request('https://t.invalid/api/product-image?' + q, { method: 'POST', headers: { 'content-type': type }, body }) }); return { s: r.status, ...(await r.json()) }; };
@@ -31,10 +31,10 @@ const ROWS = [
 ];
 
 await t('분류: 체크기는 카드단말기, 가격체크기는 따로', () => {
-  const want = { '카드체크기 K501': '카드단말기', '체크기': '카드단말기', '가격체크기': '가격조회기·ESL', 'KTC-K400': '카드단말기', 'SC4200': '카드단말기', '무선단말기 C602Q': '무선단말기', '서명패드 K301': '서명패드',
+  const want = { '카드체크기 K501': '카드단말기', '체크기': '카드단말기', '가격체크기': '기타', 'KTC-K400': '카드단말기', 'SC4200': '카드단말기', '무선단말기 C602Q': '무선단말기', '서명패드 K301': '서명패드',
     '멀티패드(303F)': '리더기·멀티패드', '코세스 리더기 SC101': '리더기·멀티패드', '핸디스캐너 UV-6400': '스캐너', '고정스캐너 마젤란8400': '스캐너', '핸디터미널 DT-930': '핸디터미널', '핸디거치대 수직형': '핸디터미널',
-    '라벨프린터 SRP-770II': '프린터', '저울라벨 58x40': '용지·소모품', '단말용지': '용지·소모품', 'TS100 케이블': '부품·네트워크', 'K220D 스탠드': '부품·네트워크', '하나시스 키오스크 K220D': '키오스크', '포스 다이': '가구',
-    'PLU키보드': '금전함·키보드', '사각 금전함': '금전함·키보드', '일체형포스': 'POS', '서버PC': 'PC·모니터', '전자저울 CL-5200': '저울', '설치비': 'S/W·서비스', 'SPC 연고': '기타', '': '기타' };
+    '라벨프린터 SRP-770II': '프린터', '저울라벨 58x40': '용지·소모품', '단말용지': '용지·소모품', 'TS100 케이블': '부품', 'K220D 스탠드': '부품', '하나시스 키오스크 K220D': '키오스크', '포스 다이': '포스다이',
+    'PLU키보드': '키보드', '사각 금전함': '금전함', 'IC 키보드리더기': '키보드 리더기', '유무선 공유기': '네트워크', '무선 마우스': '마우스', '일체형포스': 'POS', '서버PC': 'PC', '모니터 24인치': '모니터', '전자저울 CL-5200': '전자저울', '설치비': 'S/W·서비스', 'SPC 연고': '기타', '': '기타' };
   for (const [k, v] of Object.entries(want)) assert.equal(P.classify(k), v, k);
 });
 await t('상태는 적혀 있을 때만 정한다', () => { assert.equal(P.condOf('체크기', '중고'), '중고'); assert.equal(P.condOf('체크기 신품'), '신품'); assert.equal(P.condOf('체크기'), ''); });
@@ -42,12 +42,18 @@ await t('받아 올 주소는 바깥 https 만', () => {
   for (const u of ['http://a.com/x.jpg', 'https://127.0.0.1/x', 'https://localhost/x', 'https://a.internal/x', 'https://u:p@a.com/x', 'https://a.com:8080/x', 'https://[::1]/x', 'javascript:alert(1)', 'file:///x', '']) assert.equal(P.safeWebUrl(u), '', u);
   assert.equal(P.safeWebUrl('https://img.example.com/a b.png'), 'https://img.example.com/a%20b.png'); assert.equal(P.pageUrl('javascript:alert(1)'), '');
 });
-await t('CSV: 따옴표, 탭, EUC-KR, 단가는 읽지 않음', () => {
+await t('파일: 따옴표, 탭, EUC-KR, 직원용 정리표, 이카운트 단가', async () => {
+  const no = () => { throw new Error('엑셀 도구를 부르면 안 된다'); };
   assert.deepEqual(parseCsv('a,"b ""x"", c"\r\n1,"2\n3"\n'), [['a', 'b "x", c'], ['1', '2\n3']]);
   const csv = '\ufeff카테고리(추정),품목코드,품목명,규격,입고단가\n체크기·ESL,A1,"체크기, K501",신품,99000\n,,빈 줄,,\n';
-  assert.deepEqual(readProductFile(new TextEncoder().encode(csv)), [{ code: 'A1', name: '체크기, K501', spec: '신품' }]);
-  assert.deepEqual(readProductFile(Uint8Array.from([0xc7, 0xb0, 0xb8, 0xf1, 0xc4, 0xda, 0xb5, 0xe5, 0x2c, 0xc7, 0xb0, 0xb8, 0xf1, 0xb8, 0xed, 10, 0x31, 0x2c, 0x41])), [{ code: '1', name: 'A' }]);
-  assert.throws(() => readProductFile(new TextEncoder().encode('이름,값\n1,2')));
+  assert.deepEqual(await readProductFile(new TextEncoder().encode(csv), no), [{ code: 'A1', name: '체크기, K501', spec: '신품', ecCost: '99000' }]);
+  assert.deepEqual(await readProductFile(Uint8Array.from([0xc7, 0xb0, 0xb8, 0xf1, 0xc4, 0xda, 0xb5, 0xe5, 0x2c, 0xc7, 0xb0, 0xb8, 0xf1, 0xb8, 0xed, 10, 0x31, 0x2c, 0x41]), no), [{ code: '1', name: 'A' }]);
+  await assert.rejects(readProductFile(new TextEncoder().encode('이름,값\n1,2'), no));
+  const sheet = [['품목코드', '분류', '품목명', '규격명', '모델', '제조사', '상태', '사용 여부', '원가(원)', '판매가(원)', '메모'], ['B1', 'PC', '서버', null, null, '', '', '안 씀', 100000, 0, '창고']];
+  assert.deepEqual(rowsToProducts(sheet), [{ code: 'B1', name: '서버', spec: '', category: 'PC', maker: '', model: '', cond: '', use: '안 씀', memo: '창고', cost: '100000', sale: '0' }]);
+  // 엑셀 파일이면 도구에게 맡긴다
+  const X = { read: () => ({ SheetNames: ['안내', '표'], Sheets: { 안내: [['설명']], 표: sheet } }), utils: { sheet_to_json: (s) => s } };
+  assert.equal((await readProductFile(Uint8Array.from([0x50, 0x4b, 3, 4]), async () => X))[0].code, 'B1');
 });
 await t('미리보기는 저장하지 않고, 저장 뒤 다시 들여오면 그대로', async () => {
   const env = mk(); let r = await send(env, { op: 'import', rows: ROWS, dryRun: true });
@@ -91,7 +97,7 @@ await t('사진: 파일은 버킷에, 표에는 이름만', async () => {
   assert.equal((await img(env, 'id=ec-A2&from=web', JPG, STAFF)).s, 403); assert.equal((await img(env, 'id=ec-A2&from=web', new Uint8Array([1, 2, 3, 4]))).s, 400);
   assert.equal((await img(env, 'id=ec-A2&from=web', JPG, ADMIN, 'text/plain')).s, 415); assert.equal((await img(env, 'id=ec-A1&from=web', JPG)).s, 409);
   const r = await img(env, 'id=ec-A2&from=web', JPG); assert.deepEqual([r.item.photo.kind, r.item.photo.page, r.item.photoTodo], ['판매처', 'https://shop.example.com/1', false]);
-  assert.equal(env.NEO_FILES.m.size, 1); assert.ok(r.item.photo.key.startsWith('products/ec-A2/'));
+  assert.equal(env.PRODUCT_PHOTOS.m.size, 1); assert.ok(r.item.photo.key.startsWith('products/ec-A2/'));
   const g = await imgGet(env, 'key=' + encodeURIComponent(r.item.photo.key)); assert.equal(g.status, 200); assert.match(g.headers.get('cache-control'), /^private/);
   for (const k of ['files/01ABC', 'products/../files/x.jpg', 'products/a/b/c.jpg']) assert.equal((await imgGet(env, 'key=' + encodeURIComponent(k))).status, 400, k);
   assert.equal((await imgGet(env, 'key=x', '')).status, 401);
@@ -104,8 +110,47 @@ await t('웹 사진 받기: 옮겨 간 주소도 다시 확인하고, 사진이 
   seen.length = 0; assert.equal((await run(() => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } }))).status, 502); assert.equal(seen.length, 1);
   assert.equal((await imgGet(env, 'source=ec-A2', STAFF)).status, 403); assert.equal((await imgGet(env, 'source=ec-A1', ADMIN)).status, 404);
 });
+await t('직원이 웹에서 찾아 올린 사진은 허락 미확인, 확인하면 바뀐다', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS }); await img(env, 'id=ec-A2&from=web', JPG);
+  assert.equal((await get(env)).items.find((x) => x.code === 'A2').photo.rights, '미확인');
+  assert.equal((await img(env, 'id=ec-A1&from=own', JPG, STAFF)).item.photo.rights, '확인'); assert.equal((await img(env, 'id=ec-A1&from=x', JPG, STAFF)).s, 400);
+  const r = await img(env, 'id=ec-A1&from=found&page=' + encodeURIComponent('https://case.example.com/9'), JPG, STAFF);
+  assert.deepEqual([r.item.photo.kind, r.item.photo.rights, r.item.photo.page], ['웹에서 찾음', '미확인', 'https://case.example.com/9']);
+  assert.equal((await img(env, 'id=ec-A1&from=found&page=' + encodeURIComponent('javascript:alert(1)'), JPG, STAFF)).item.photo.page, '');
+  assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { photoOk: true } }, STAFF)).item.photo.rights, '확인');
+  assert.equal((await send(env, { op: 'save', id: 'ec-A3', patch: { photoOk: true } }, STAFF)).s, 400);
+  assert.equal((await img(env, 'id=ec-A1&from=found', JPG, STAFF)).item.photo.rights, '미확인', '사진을 바꾸면 다시 미확인');
+});
+await t('안 쓰는 장비는 지우지 않고 숨기고, 원가와 판매가는 달라고 할 때만', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS });
+  let r = await send(env, { op: 'save', id: 'ec-A1', patch: { use: '안 씀', cost: '80,000원', sale: 120000 } }, STAFF);
+  assert.deepEqual([r.item.use, r.item.hidden, r.item.cost, r.item.sale], ['안 씀', true, 80000, 120000]);
+  const plain = await get(env), priced = await get(env, STAFF, {}, '?prices=1');
+  assert.equal(plain.items.length, 3); assert.ok(!/"cost"|"sale"|80000|120000/.test(JSON.stringify(plain.items))); assert.equal(priced.items.find((x) => x.code === 'A1').cost, 80000); assert.notEqual(plain.tag, priced.tag);
+  for (const patch of [{ use: '아마' }, { cost: '비쌈' }, { sale: '-5' }]) assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch }, STAFF)).s, 400);
+  r = await send(env, { op: 'save', id: 'ec-A1', patch: { use: '사용', cost: '' } }, STAFF); assert.deepEqual([r.item.hidden, r.item.cost], [false, null]);
+});
+await t('정리표: 빈칸은 덮지 않고, 이카운트 단가는 직원이 적은 가격을 이기지 못한다', async () => {
+  const env = mk(), row = (o) => ({ code: 'A1', name: '카드체크기 K501', spec: '신품', ...o }), one = async () => { const x = (await get(env, STAFF, {}, '?prices=1')).items[0]; return [x.use, x.cost, x.sale]; };
+  await send(env, { op: 'import', rows: [row({ ecCost: '70000', ecSale: '0' })] }); assert.deepEqual(await one(), ['', 70000, null]);
+  await send(env, { op: 'import', rows: [row({ ecCost: '71000' })] }); assert.deepEqual(await one(), ['', 71000, null]);
+  await send(env, { op: 'import', rows: [row({ use: '사용', cost: '65,000', sale: '0' })] }); assert.deepEqual(await one(), ['사용', 65000, 0]);
+  assert.equal((await send(env, { op: 'import', rows: [row({ use: '', cost: '', sale: '', ecCost: '90000' })] })).same, 1); assert.deepEqual(await one(), ['사용', 65000, 0]);
+  const r = await send(env, { op: 'import', rows: [row({ use: '글쎄', cost: '문의' })], dryRun: true }); assert.deepEqual([r.unread, r.same], [2, 1]);
+});
+await t('직원이 상품 추가: 서버를 넣고 사진을 올리고, 들여오기가 건드리지 않는다', async () => {
+  const env = mk(); await send(env, { op: 'import', rows: ROWS });
+  const r = await send(env, { op: 'add', item: { name: '서버PC 미들타워', spec: 'i5', category: '', cost: '650000' } }, STAFF);
+  assert.deepEqual([r.s, r.item.category, r.item.code, r.item.use, r.item.cost], [200, 'PC', '', '사용', 650000]);
+  assert.equal((await send(env, { op: 'add', item: { name: '서버PC  미들타워', spec: 'I5' } }, STAFF)).s, 409); assert.equal((await send(env, { op: 'add', item: { name: ' ' } }, STAFF)).s, 400);
+  assert.equal((await send(env, { op: 'add', item: { name: 'x' } }, '')).s, 401);
+  assert.equal((await img(env, `id=${r.item.id}&from=found`, JPG, STAFF)).s, 200);
+  assert.equal((await send(env, { op: 'save', id: r.item.id, patch: { name: '서버PC 빅타워' } }, STAFF)).item.name, '서버PC 빅타워');
+  assert.equal((await send(env, { op: 'save', id: 'ec-A1', patch: { name: '바꿈' } }, STAFF)).item.name, '카드체크기 K501', '이카운트 이름은 여기서 못 바꾼다');
+  assert.equal((await send(env, { op: 'import', rows: ROWS, dryRun: true })).missing, 0);
+});
 await t('찾기', () => {
-  const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품·네트워크' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
+  const items = [{ id: 1, name: '카드체크기', model: 'KTC-K501', spec: '', maker: '코세스', code: 'A1', category: '카드단말기' }, { id: 2, name: 'K501 어댑터', category: '부품' }, { id: 3, name: '포스용지', category: '용지·소모품' }, { id: 4, name: '숨김 K501', hidden: true, category: '카드단말기' }];
   const o = { equipmentOnly: true, categories: P.CATEGORIES }; const f = (q, x) => searchProducts(items, q, { ...o, ...x }).map((i) => i.id);
   assert.deepEqual(f('k-501'), [2, 1]); assert.deepEqual(f('코세스 k501'), [1]); assert.deepEqual(f('용지'), []); assert.deepEqual(f('용지', { category: '용지·소모품' }), [3]); assert.deepEqual(f('숨김', { includeHidden: true }), [4]);
 });

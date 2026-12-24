@@ -2,13 +2,14 @@
  * 📦 상품 목록 공용 모듈 — work 화면과 메신저가 같이 쓴다 (2026-12-23)
  *
  *   import { loadProducts, searchProducts, pickProduct } from '/products/products-core.js';
+ *   loadProducts({ prices: true }) 로 부르면 상품마다 cost(원가)·sale(판매가)이 붙는다.
  *   const { items, categories } = await loadProducts();      // 바뀐 게 없으면 브라우저가 304 로 끝낸다
  *   const item = await pickProduct({ category: '카드단말기' }); // 사진으로 고르는 창. 닫으면 null
  *
  * 업무에는 고른 상품의 id 와 name 을 함께 적는다. 나중에 이름이 바뀌어도 그때 이름이 남는다.
  */
-export async function loadProducts() {
-  const r = await fetch('/api/products', { credentials: 'same-origin' });
+export async function loadProducts({ prices = false } = {}) {
+  const r = await fetch('/api/products' + (prices ? '?prices=1' : ''), { credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.message || (r.status === 401 ? '로그인이 필요해요' : '목록을 불러오지 못했어요')), { status: r.status });
   return j;
@@ -52,20 +53,34 @@ export function parseCsv(text) {
 
 const COLS = {
   code: ['품목코드'], name: ['품목명'], spec: ['규격', '규격명', '규격정보'], unit: ['단위'],
-  category: ['분류'], maker: ['제조사'], model: ['모델'], page: ['사진 페이지'], src: ['사진 주소'], kind: ['사진 구분'],
+  category: ['분류'], maker: ['제조사'], model: ['모델'], cond: ['상태'], use: ['사용 여부'], memo: ['메모'], note: ['확인할 내용'],
+  cost: ['원가', '원가(원)'], sale: ['판매가', '판매가(원)'], ecCost: ['입고단가'], ecSale: ['출고단가'],
+  page: ['사진 페이지'], src: ['사진 주소'], kind: ['사진 구분'], photoNote: ['사진 메모'],
 };
-/** 이카운트 품목 파일(CSV) → 들여올 줄. 단가 열은 읽지 않는다. "카테고리(추정)" 도 쓰지 않고 새로 나눈다. */
-export function readProductFile(buf) {
-  let text;
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { text = new TextDecoder('euc-kr').decode(buf); }
-  const rows = parseCsv(text), key = (s) => String(s || '').replace(/\s+/g, '');
+/** 표(줄들의 배열) → 들여올 줄. "카테고리(추정)" 열은 쓰지 않는다. */
+export function rowsToProducts(rows) {
+  const key = (s) => String(s == null ? '' : s).replace(/\s+/g, '');
   for (let h = 0; h < Math.min(rows.length, 20); h++) {
-    const head = rows[h].map(key), at = {};
+    const head = (rows[h] || []).map(key), at = {};
     for (const [f, names] of Object.entries(COLS)) { const i = head.findIndex((x) => names.some((n) => key(n) === x)); if (i >= 0) at[f] = i; }
     if (at.code == null || at.name == null) continue;
-    return rows.slice(h + 1).map((r) => Object.fromEntries(Object.entries(at).map(([f, i]) => [f, String(r[i] || '').trim()]))).filter((r) => r.code && r.name);
+    return rows.slice(h + 1).map((r) => Object.fromEntries(Object.entries(at).map(([f, i]) => [f, String(r[i] == null ? '' : r[i]).trim()]))).filter((r) => r.code && r.name);
   }
-  throw new Error('"품목코드"와 "품목명" 열이 있는 CSV 파일을 골라 주세요');
+  return null;
+}
+const NO_HEAD = '"품목코드"와 "품목명" 열이 있는 엑셀이나 CSV 파일을 골라 주세요';
+/** 이카운트 품목 CSV, 직원용 정리표(xlsx) → 들여올 줄. getXlsx 는 엑셀 파일일 때만 부른다 (SheetJS 를 돌려준다). */
+export async function readProductFile(buf, getXlsx) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0x50 && b[1] === 0x4b) {
+    const X = await getXlsx(), wb = X.read(b, { type: 'array' });
+    for (const n of wb.SheetNames) { const r = rowsToProducts(X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' })); if (r) return r; }
+    throw new Error(NO_HEAD);
+  }
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (_) { text = new TextDecoder('euc-kr').decode(b); }
+  const r = rowsToProducts(parseCsv(text)); if (!r) throw new Error(NO_HEAD);
+  return r;
 }
 
 /* ── 사진으로 고르는 창 ── */

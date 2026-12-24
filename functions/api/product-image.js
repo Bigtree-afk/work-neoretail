@@ -1,16 +1,17 @@
 /**
- * 📷 상품 사진 (2026-12-23) — 사진은 neo files(R2 버킷 neo-files)의 products/ 아래에만 둔다. DB 에는 파일 이름만.
+ * 📷 상품 사진 (2026-12-23) — 사진은 상품 사진 전용 비공개 R2 버킷(work-products)에만 둔다. DB 에는 파일 이름만.
  *
  *   GET  /api/product-image?key=products/…  → 저장된 사진 (로그인한 직원만, _middleware.js)
  *   GET  /api/product-image?source=<상품 id> → 그 상품에 적어 둔 웹 사진을 받아 그대로 돌려준다 (관리자만, 저장은 안 함)
- *   POST /api/product-image?id=<상품 id>&from=web|own   본문 = JPEG  → { ok, item }
- *        from=web : 적어 둔 웹 사진을 화면이 줄여서 올린 것 → 출처를 함께 남긴다 (관리자만)
- *        from=own : 직원이 직접 찍은 사진
+ *   POST /api/product-image?id=<상품 id>&from=web|found|own   본문 = JPEG  → { ok, item }
+ *        from=web   : 적어 둔 웹 사진을 화면이 줄여서 올린 것 → 출처를 함께 남긴다 (관리자만)
+ *        from=found : 직원이 웹에서 찾은 사진 → 사용 허락 '미확인'. &page= 에 찾은 곳 주소 (없어도 됨)
+ *        from=own   : 직원이 직접 찍은 사진
  *
- * neo files 사이트(aiflyer.uk)는 자기 files 표에 적힌 것만 보여 주므로 products/ 사진은 거기에 나오지 않는다.
+ * 버킷에는 공개 주소가 없다. 손님에게 보이는 견적서 링크는 이 주소가 아니라 견적서 쪽에서 따로 내보낸다.
  */
 import { ADMIN_EMAILS } from '../_shared/auth.js';
-import { ensureProducts, safeWebUrl, updateProduct } from '../_shared/products.js';
+import { ensureProducts, pageUrl, safeWebUrl, updateProduct } from '../_shared/products.js';
 
 const MAX_SAVE = 2 * 1024 * 1024, MAX_SOURCE = 12 * 1024 * 1024, HOPS = 3;
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
@@ -33,9 +34,9 @@ export async function onRequestGet({ request, env, data }) {
   if (!email) return json({ error: 'login_required' }, 401);
   const q = new URL(request.url).searchParams, key = q.get('key'), source = q.get('source');
   if (key) {
-    if (!env.NEO_FILES) return json({ error: 'r2_not_bound' }, 500);
+    if (!env.PRODUCT_PHOTOS) return json({ error: 'r2_not_bound' }, 500);
     if (!/^products\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.jpg$/.test(key)) return json({ error: 'bad_key' }, 400);
-    const o = await env.NEO_FILES.get(key);
+    const o = await env.PRODUCT_PHOTOS.get(key);
     if (!o) return json({ error: 'not_found' }, 404);
     // 사진을 바꾸면 이름이 달라지므로 오래 기억해도 된다. 로그인한 사람의 브라우저에만.
     return new Response(o.body, { headers: { 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' } });
@@ -82,10 +83,11 @@ async function readUpTo(stream, max) {
 export async function onRequestPost({ request, env, data }) {
   const email = data && data.nsUser && data.nsUser.email;
   if (!email) return json({ error: 'login_required' }, 401);
-  if (!env.NEO_FILES || !env.JOBS_DB) return json({ error: 'not_bound' }, 500);
+  if (!env.PRODUCT_PHOTOS || !env.JOBS_DB) return json({ error: 'not_bound' }, 500);
   // 다른 사이트의 폼은 image/jpeg 로 보낼 수 없다
   if (!/^image\/jpeg\b/i.test(request.headers.get('content-type') || '')) return json({ error: 'bad_request' }, 415);
-  const q = new URL(request.url).searchParams, id = String(q.get('id') || ''), web = q.get('from') === 'web';
+  const q = new URL(request.url).searchParams, id = String(q.get('id') || ''), from = q.get('from'), web = from === 'web';
+  if (!['web', 'found', 'own'].includes(from)) return json({ error: 'bad_request' }, 400);
   if (web && !isAdmin(email)) return json({ error: 'admin_only', message: '관리자만 할 수 있어요' }, 403);
   if (Number(request.headers.get('content-length') || 0) > MAX_SAVE) return json({ error: 'too_big', message: '사진이 너무 커요' }, 413);
   const b = await readUpTo(request.body, MAX_SAVE);
@@ -98,10 +100,11 @@ export async function onRequestPost({ request, env, data }) {
   if (web && !JSON.parse(row.data).cand) return json({ error: 'no_source', message: '적어 둔 사진 주소가 없어요' }, 409);
 
   const key = `products/${id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.jpg`;
-  await env.NEO_FILES.put(key, b, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { product: encodeURIComponent(id), from: web ? 'web' : 'own' } });
+  await env.PRODUCT_PHOTOS.put(key, b, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { product: encodeURIComponent(id), from } });
   // 예전 사진 파일은 지우지 않는다 (잘못 바꿨을 때 되돌릴 수 있게)
   const r = await updateProduct(env.JOBS_DB, id, email, (cur) => {
-    const n = { ...cur, photo: web && cur.cand ? { key, kind: cur.cand.kind, page: cur.cand.page, src: cur.cand.src } : { key, kind: '직접 찍음', page: '' } };
+    const n = { ...cur, photo: web && cur.cand ? { key, kind: cur.cand.kind, page: cur.cand.page, src: cur.cand.src, note: cur.cand.note || '' }
+      : { key, kind: from === 'found' ? '웹에서 찾음' : '직접 찍음', page: from === 'found' ? pageUrl(q.get('page')) : '', by: email } };
     if (web) delete n.cand;
     return { item: n };
   });

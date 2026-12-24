@@ -1,42 +1,56 @@
 /**
- * 📦 상품 목록 — work 화면과 메신저가 함께 쓰는 규칙 (2026-12-23)
+ * 📦 상품 목록 — work 화면, 견적서, 메신저가 함께 쓰는 규칙 (2026-12-23, 12-24 사용 여부·단가·직원 추가)
  *
  * 저장: D1 work-jobs 의 products 표. 상품 하나 = 한 줄 (여러 명이 고쳐도 서로 덮어쓰지 않는다).
- * 사진: DB 에 넣지 않는다. neo files(R2 버킷 neo-files)의 products/ 아래에 두고, 표에는 파일 이름(key)만 적는다.
- * 원가·판매가는 넣지 않는다 (매장에 보이는 메신저에서도 쓰는 목록이라서).
+ * 사진: DB 에 넣지 않는다. 상품 사진 전용 비공개 R2 버킷(work-products)에 두고, 표에는 파일 이름(key)만 적는다.
+ *   네오 자료실(aiflyer.uk) 버킷을 쓰지 않는 이유: 로그인 없이 보는 사이트이고, 그 주소가 정리 대상이다.
  *
- * 상품 모양 (화면과 메신저가 받는 것)
- *   { id, code, name, spec, unit, category, maker, model, cond, hidden, memo,
- *     photo: null | { key, url, kind, page },   // kind: '공식' | '판매처' | '직접 찍음'
+ * 상품 모양 (화면·견적서·메신저가 받는 것)
+ *   { id, code, name, spec, unit, category, maker, model, cond, use, hidden, memo, note,
+ *     photo: null | { key, url, kind, page, rights, note },
+ *     //  kind: '공식' | '판매처' | '웹에서 찾음' | '직접 찍음'
+ *     //  rights: '확인' | '미확인' — 손님에게 나가는 문서에는 '확인'만 그대로 쓰고, '미확인'은 직원에게 알린다
  *     photoTodo: bool,                          // 사진 주소는 찾았는데 아직 받아 오지 않음
  *     version, updatedAt }
+ *   use: '' (아직 안 정함) | '사용' | '안 씀'.  '안 씀' 이면 hidden 이 true — 지우지 않고 숨긴다.
+ *   cost·sale(원가·판매가, 원, 없으면 null)은 GET /api/products?prices=1 일 때만 붙는다.
  */
 
 // [분류, 장비인가, [포함 단어…]] — 위에서부터 먼저 맞는 것이 이긴다. 순서가 중요하다.
+// 분류 이름은 품목분류 파일과 같다. 파일에 분류가 적혀 있으면 그대로 쓰고, 이 규칙은 비어 있을 때만 쓴다.
 // 우리 회사에서 "체크기"는 카드 체크기(카드단말기)다. 가격 체크기만 따로 뺀다.
 export const CATEGORY_RULES = [
-  ['가격조회기·ESL', true, ['가격체크', '가격조회', 'pricecheck', 'esl', '전자가격', '전자라벨', '전자선반']],
-  ['프린터', true, ['프린터', '프린트', 'printer', '영수증출력']],
+  ['기타', true, ['가격체크', '가격조회', 'pricecheck', 'esl', '전자가격', '전자라벨', '전자선반', '동전계수', '지폐계수', '출퇴근기록기']],
+  ['프린터', true, ['프린터', '프린트', 'printer', '영수증출력', '복합기']],
   ['용지·소모품', false, ['용지', '감열지', '롤지', '라벨지', '라벨', '프라이스텍', '리본', '토너', '잉크', '소모품']],
   ['키오스크', true, ['키오스크', 'kiosk', '무인주문', '테이블오더', '태블릿오더']],
   ['핸디터미널', true, ['핸디터미널', '핸드터미널', '핸디거치대', 'pda', 'dt930', 'dt970']],
   ['무선단말기', true, ['무선단말', '이동단말', '휴대용단말', 'c602q', 'c600n', 'e600k', 'ct1000q', 'ct2000f', 'x990']],
+  ['키보드 리더기', true, ['키보드리더기']],
   ['서명패드', true, ['서명패드', '사인패드', '싸인패드', 'signpad']],
   ['리더기·멀티패드', true, ['멀티패드', '카드리더', 'ic리더', 'msr', '동글', '303f', 'sc101', '토스프론트', '삼성페이', '페이리더', 'nfc']],
   ['카드단말기', true, ['카드단말', '체크기', '단말기', 'cat단말', '유선단말']],
-  ['저울', true, ['저울', 'scale']],
+  ['전자저울', true, ['저울', 'scale']],
   ['스캐너', true, ['스캐너', 'scanner', '바코드리더', '바코드기', '핸디', '리더기']],
-  ['금전함·키보드', true, ['금전함', '돈통', '키보드', 'keyboard']],
+  ['금전함', true, ['금전함', '돈통']],
+  ['키보드', true, ['키보드', 'keyboard']],
+  ['마우스', true, ['마우스']],
+  ['네트워크', true, ['공유기', '허브', '라우터', '랜카드', '랜케이블', '서버랙']],
+  ['모니터', true, ['모니터']],
+  ['부품', true, ['ssd', 'hdd', '하드디스크', '메모리', 'ram', '그래픽카드', '파워서플라이', '고객표시기', '고객용표시', 'cdp', '스위치', 'ups', '케이블', '어댑터', '아답터',
+    '충전기', '거치대', '브라켓', '스탠드', '배터리', '스피커', '호출벨']],
+  ['멀티탭', true, ['멀티탭', '써지오']],
+  ['PC', true, ['서버', '본체', '컴퓨터', 'pc', '노트북']],
+  ['포스다이', true, ['계산대', '포스다이', '키보드다이']],
   ['POS', true, ['pos', '포스', '터치모니터']],
-  ['PC·모니터', true, ['모니터', '본체', '컴퓨터', 'pc', '노트북', '태블릿', 'ssd', 'hdd', '메모리', 'ram', 'cpu']],
-  ['부품·네트워크', true, ['고객표시기', '고객용표시', 'cdp', '마우스', '공유기', '허브', '스위치', 'ups', '케이블', '어댑터', '아답터',
-    '충전기', '거치대', '브라켓', '스탠드', '랜카드', 'cctv', '카메라', '스피커', '호출벨']],
-  ['가구', true, ['계산대', '카운터', '진열대', '선반', '책상', '의자', '서랍', '포스다이', '키보드다이']],
   ['S/W·서비스', false, ['프로그램', '라이선스', '라이센스', 's/w', 'sw', '소프트웨어', '설치비', '유지보수', '출장', '공임', '세팅',
     '임대료', '렌탈료', '수수료', '서비스']],
 ];
 export const ETC = '기타';
-export const CATEGORIES = [...CATEGORY_RULES.map((r) => ({ name: r[0], equipment: r[1] })), { name: ETC, equipment: true }];
+// 화면에 보이는 순서
+const ORDER = ['POS', '키오스크', 'PC', '모니터', '프린터', '스캐너', '전자저울', '핸디터미널', '카드단말기', '무선단말기', '서명패드', '리더기·멀티패드',
+  '키보드 리더기', '키보드', '마우스', '금전함', '포스다이', '네트워크', '멀티탭', '부품', '용지·소모품', 'S/W·서비스', ETC];
+export const CATEGORIES = ORDER.map((n) => ({ name: n, equipment: CATEGORY_RULES.find((r) => r[0] === n)[1] }));
 const CATEGORY_NAMES = new Set(CATEGORIES.map((c) => c.name));
 export const isCategory = (s) => CATEGORY_NAMES.has(s);
 
@@ -50,8 +64,8 @@ export function classify(name, spec = '') {
   const tight = squash(name + ' ' + spec), loose = (name + ' ' + spec).replace(/\s+/g, ' ').toLowerCase();
   if (!tight) return ETC;
   // "TS100 케이블", "K501 어댑터" 는 본체가 아니라 부품. 핸디 거치대는 핸디터미널과 함께 본다.
-  if (PARTS.test(tight) && !/핸디|핸드터미널|dt9[37]0/.test(tight)) return '부품·네트워크';
-  if (/(포스|키보드)다이/.test(tight)) return '가구';
+  if (PARTS.test(tight) && !/핸디|핸드터미널|dt9[37]0/.test(tight)) return '부품';
+  if (/(포스|키보드)다이/.test(tight)) return '포스다이';
   for (const [cat, , words] of CATEGORY_RULES) {
     for (const w of words) {
       // 짧은 영문(pos, pc, sw …)은 낱말일 때만 — 'position', 'spc' 같은 오탐 방지
@@ -73,8 +87,24 @@ export function condOf(name, spec = '') {
 }
 
 const cut = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
-export const PHOTO_KINDS = ['공식', '판매처', '직접 찍음'];
+export const PHOTO_KINDS = ['공식', '판매처', '웹에서 찾음', '직접 찍음'];
 export const CONDS = ['', '신품', '중고', '불량·수리'];
+export const USES = ['', '사용', '안 씀'];
+
+/** '사용 여부' 칸에 적힌 말 → USES. 알아볼 수 없으면 null */
+export function useOf(v) {
+  const t = squash(v);
+  if (!t) return '';
+  if (/^(안씀|안쓴다|안쓰|미사용|사용안함|안함|불필요|x|n)/.test(t)) return '안 씀';
+  return /^(사용|씀|쓴다|o|y|ㅇ)/.test(t) ? '사용' : null;
+}
+/** 금액 칸 → 원 단위 정수. 빈칸이면 null, 숫자가 아니면 NaN */
+export function wonOf(v) {
+  const t = String(v == null ? '' : v).replace(/[\s,원₩]/g, '');
+  if (!t) return null;
+  const n = Number(t);
+  return /^\d+(\.\d+)?$/.test(t) && n <= 1e9 ? Math.round(n) : NaN;
+}
 
 /** 밖에서 받아 올 사진 주소로 써도 되는가 (https 이고, 이름이 있는 바깥 사이트) */
 export function safeWebUrl(v) {
@@ -92,36 +122,52 @@ export function pageUrl(v) {
 
 export const idOfCode = (code) => 'ec-' + code;
 
-/** 들여온 한 줄 → 정리한 값. 품목코드나 품목명이 없으면 null */
+/** 들여온 한 줄 → 정리한 값. 품목코드나 품목명이 없으면 null. 읽지 못한 칸은 bad 에 센다 */
 export function cleanRow(r) {
   const code = cut(r && r.code, 60), name = cut(r && r.name, 200);
   if (!code || !name) return null;
-  const category = cut(r.category, 40), kind = cut(r.kind, 20);
+  const category = cut(r.category, 40), kind = cut(r.kind, 20), use = useOf(r.use), cond = cut(r.cond, 20);
+  let bad = use === null ? 1 : 0;
+  const won = (v) => { const n = wonOf(v); if (Number.isNaN(n)) { bad++; return null; } return n; };
+  // 이카운트 단가의 0 은 "안 적음"이라 비운 것으로 본다. 직원이 표에 적은 0 은 0원이다.
   return {
     code, name, spec: cut(r.spec, 200), unit: cut(r.unit, 20), maker: cut(r.maker, 60), model: cut(r.model, 60),
-    category: isCategory(category) ? category : '',
-    page: pageUrl(r.page), src: safeWebUrl(r.src), kind: PHOTO_KINDS.includes(kind) ? kind : '판매처',
+    category: isCategory(category) ? category : '', cond: CONDS.includes(cond) ? cond : '', use: use || '',
+    cost: won(r.cost), sale: won(r.sale), ecCost: won(r.ecCost) || null, ecSale: won(r.ecSale) || null,
+    memo: cut(r.memo, 300), note: cut(r.note, 200),
+    page: pageUrl(r.page), src: safeWebUrl(r.src), kind: PHOTO_KINDS.includes(kind) ? kind : '판매처', photoNote: cut(r.photoNote, 100), bad,
   };
 }
 
 /**
  * 들여온 값을 지금 상품에 합친다. 이카운트가 주인인 것(이름·규격·단위)만 늘 새 값으로 바꾸고,
- * 사람이 정한 분류·숨김·메모와 이미 있는 사진은 그대로 둔다. 바뀐 게 없으면 null.
+ * 사람이 정한 분류·상태·사용 여부·메모와 이미 있는 사진은 그대로 둔다. 바뀐 게 없으면 null.
+ * 직원용 정리표에 적힌 사용 여부·원가·판매가·메모는 사람이 정한 것으로 친다. 빈칸은 지우지 않는다.
  */
 export function mergeImport(cur, r) {
-  const n = cur ? { ...cur } : { id: idOfCode(r.code), code: r.code, cond: '', hidden: false, memo: '', photo: null };
-  n.name = r.name; n.spec = r.spec; n.unit = r.unit;
+  const n = cur ? { ...cur } : { id: idOfCode(r.code), code: r.code, cond: '', use: '', memo: '', photo: null };
+  const mine = { ...(n.byStaff || {}) };
+  n.name = r.name; n.spec = r.spec; n.unit = r.unit || n.unit || '';
   if (r.maker) n.maker = r.maker;
   if (r.model) n.model = r.model;
-  if (!n.byStaff || !n.byStaff.category) n.category = r.category || (cur && cur.category && !renamed(cur, r) ? cur.category : classify(r.name, r.spec));
-  if (!n.byStaff || !n.byStaff.cond) n.cond = condOf(r.name, r.spec);
-  if (r.src && !(cur && cur.photo)) n.cand = { src: r.src, page: r.page, kind: r.kind };
-  return cur && JSON.stringify(cur) === JSON.stringify(n) ? null : n;
+  if (r.note) n.note = r.note;
+  if (r.memo) n.memo = r.memo;
+  if (r.use) n.use = r.use;
+  if (!mine.category) n.category = r.category || (cur && cur.category && !renamed(cur, r) ? cur.category : classify(r.name, r.spec));
+  if (!mine.cond) n.cond = r.cond || condOf(r.name, r.spec) || (cur && !renamed(cur, r) ? cur.cond : '');
+  for (const [k, ec] of [['cost', r.ecCost], ['sale', r.ecSale]]) {
+    if (r[k] !== null) { n[k] = r[k]; mine[k] = true; } else if (ec !== null && !mine[k]) n[k] = ec;
+  }
+  if (Object.keys(mine).length) n.byStaff = mine;
+  if (r.src && !(cur && cur.photo)) n.cand = { src: r.src, page: r.page, kind: r.kind, note: r.photoNote };
+  return cur && same(cur, n) ? null : n;
 }
 const renamed = (cur, r) => cur.name !== r.name || (cur.spec || '') !== r.spec;
+const flat = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((x) => [x, v[x]])) : v));
+const same = (a, b) => flat(a) === flat(b);
 
 /** 직원이 고친 값 */
-export function applyPatch(cur, p) {
+export function applyPatch(cur, p, who = '') {
   const n = { ...cur, byStaff: { ...(cur.byStaff || {}) } };
   if ('category' in p) {
     if (!isCategory(p.category)) return { error: '분류를 목록에서 골라 주세요' };
@@ -131,25 +177,57 @@ export function applyPatch(cur, p) {
     if (!CONDS.includes(p.cond)) return { error: '상태를 목록에서 골라 주세요' };
     if (p.cond !== (cur.cond || '')) { n.cond = p.cond; n.byStaff.cond = true; }
   }
+  if ('use' in p) {
+    if (!USES.includes(p.use)) return { error: '사용 여부를 목록에서 골라 주세요' };
+    n.use = p.use;
+  }
+  for (const [k, name] of [['cost', '원가'], ['sale', '판매가']]) {
+    if (!(k in p)) continue;
+    const v = wonOf(p[k]);
+    if (Number.isNaN(v)) return { error: `${name}는 숫자로만 적어 주세요` };
+    n[k] = v; n.byStaff[k] = true;
+  }
+  if ('photoOk' in p) {
+    if (!cur.photo || !cur.photo.key) return { error: '사진이 없어요' };
+    n.photo = { ...cur.photo, ok: p.photoOk === true, okBy: p.photoOk === true ? who : '' };
+  }
   if ('maker' in p) n.maker = cut(p.maker, 60);
   if ('model' in p) n.model = cut(p.model, 60);
   if ('memo' in p) n.memo = cut(p.memo, 300);
-  if ('hidden' in p) n.hidden = p.hidden === true;
+  // 이름과 규격은 이카운트가 주인이다. 직원이 직접 추가한 상품만 여기서 고친다.
+  if (!cur.code) {
+    if ('name' in p) { if (!cut(p.name, 200)) return { error: '상품명을 적어 주세요' }; n.name = cut(p.name, 200); }
+    if ('spec' in p) n.spec = cut(p.spec, 200);
+  }
   return { item: n };
+}
+
+/** 이카운트에 없는 상품을 직원이 추가 (조립 서버 등) */
+export function newItem(p, id, who) {
+  const name = cut(p && p.name, 200);
+  if (!name) return { error: '상품명을 적어 주세요' };
+  const blank = { id, code: '', name, spec: '', unit: '', category: classify(name, p.spec), cond: '', use: '사용', memo: '', photo: null, addedBy: who };
+  const { category, ...rest } = p;
+  return applyPatch(blank, category ? p : rest, who);
 }
 
 export const photoUrl = (key) => '/api/product-image?key=' + encodeURIComponent(key);
 
-/** 표 한 줄 → 화면과 메신저가 받는 모양 */
-export function toPublic(row) {
+/** 우리가 찍은 사진이거나, 직원이 써도 된다고 확인한 사진만 '확인' */
+const rightsOf = (ph) => (ph.kind === '직접 찍음' || ph.ok ? '확인' : '미확인');
+
+/** 표 한 줄 → 화면·견적서·메신저가 받는 모양. 원가·판매가는 prices 를 달라고 할 때만 */
+export function toPublic(row, prices = false) {
   let d; try { d = JSON.parse(row.data); } catch (_) { return null; }
   if (!d || !d.id) return null;
+  const ph = d.photo && d.photo.key ? d.photo : null, won = (v) => (typeof v === 'number' ? v : null);
   return {
     id: d.id, code: d.code || '', name: d.name || '', spec: d.spec || '', unit: d.unit || '',
     category: isCategory(d.category) ? d.category : ETC, maker: d.maker || '', model: d.model || '',
-    cond: d.cond || '', hidden: !!d.hidden, memo: d.memo || '',
-    photo: d.photo && d.photo.key ? { key: d.photo.key, url: photoUrl(d.photo.key), kind: d.photo.kind || '', page: d.photo.page || '' } : null,
-    photoTodo: !(d.photo && d.photo.key) && !!(d.cand && d.cand.src),
+    cond: d.cond || '', use: d.use || '', hidden: d.use === '안 씀', memo: d.memo || '', note: d.note || '',
+    photo: ph ? { key: ph.key, url: photoUrl(ph.key), kind: ph.kind || '', page: ph.page || '', rights: rightsOf(ph), note: ph.note || '' } : null,
+    photoTodo: !ph && !!(d.cand && d.cand.src),
+    ...(prices ? { cost: won(d.cost), sale: won(d.sale) } : {}),
     version: Number(row.version) || 1, updatedAt: Number(row.updated_at) || 0,
   };
 }
@@ -174,7 +252,7 @@ export async function updateProduct(db, id, email, fn) {
       `UPDATE products SET data = ?1, version = version + 1, updated_at = ?2, updated_by = ?3
         WHERE id = ?4 AND version = ?5 RETURNING data, version, updated_at`)
       .bind(JSON.stringify(r.item), Date.now(), email, id, row.version).first();
-    if (saved) return { status: 200, item: toPublic(saved) };
+    if (saved) return { status: 200, item: toPublic(saved, true) };
   }
   return { status: 409, error: 'busy', message: '다른 사람이 함께 고치고 있어요. 잠시 뒤 다시 눌러 주세요' };
 }
