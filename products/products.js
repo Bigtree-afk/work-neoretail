@@ -32,6 +32,8 @@ function draw() {
   $('cats').innerHTML = btn('', '장비 전체', base('').length) + D.categories.filter((c) => n[c.name] || c.name === cat).map((c) => btn(c.name, c.name, n[c.name])).join('');
   const list = base(cat), withPic = list.filter((x) => x.photo).length, todo = list.filter((x) => !x.use).length;
   $('count').textContent = D.items.length ? `${list.length}개, 사진 있는 것 ${withPic}개, 사용 여부를 안 정한 것 ${todo}개` + (list.length > LIMIT ? ` (앞의 ${LIMIT}개만 보여요. 분류나 찾기로 좁혀 주세요)` : '') : '';
+  // 사진으로 볼 때는 사진이 있는 것부터 (찾는 말이 있으면 맞는 순서 그대로)
+  if (!table && !$('q').value.trim()) list.sort((a, b) => !!b.photo - !!a.photo);
   const l = list.slice(0, LIMIT);
   $('view').innerHTML = !list.length ? `<div class="empty">${D.items.length ? '맞는 상품이 없어요' : '아직 들여온 상품이 없어요'}</div>`
     : table ? `<div class="tw"><table><thead><tr><th>상품</th><th>사용 여부</th><th>원가(원)</th><th>판매가(원)</th></tr></thead><tbody>${l.map(line).join('')}</tbody></table></div>`
