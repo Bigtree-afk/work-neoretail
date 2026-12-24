@@ -127,4 +127,9 @@ export function publicDoc(q, photoOk) {
     ...(parts.length > 1 || on.some((x) => x.month) ? { parts } : {}), ...totals(q), memo: q.memo,
   };
 }
+/** 고객이 덧셈을 따라갈 수 있게 적는 말. 줄마다 적힌 금액과 맨 위 합계는 부가세만큼 다르다 */
+export const vatNote = (d) => (d.vat === '포함' ? '단가와 금액은 부가세 포함' : '단가와 금액은 부가세 별도');
+/** 합계에 드는 묶음만. 매달 내는 사용료는 빠진다 */
+export const sumParts = (d) => (d.parts || []).filter((p) => p.name !== PARTS[PARTS.length - 1]);
+export const partSum = (p) => (p.name === PARTS[PARTS.length - 1] ? `한 달 ${won(p.sum)}원, 합계와 따로` : `소계 ${won(p.sum)}원`);
 export const dayText = (s) => { const [y, m, d] = String(s).split('-'); return `${y}년 ${+m}월 ${+d}일`; };

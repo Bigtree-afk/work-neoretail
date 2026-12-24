@@ -228,4 +228,12 @@ await t('대략 가격: 관리자만 고치고, 모르는 칸은 버린다', asy
   assert.equal((await post(env, { op: 'settings', guide })).s, 403); const r = await post(env, { op: 'settings', guide }, ADMIN); assert.deepEqual(r.guide, [{ kind: '돈통', name: '지어낸 돈통', spec: '', model: '', price: 80000, at: '예시' }]);
   assert.equal((await get(env)).guide.length, 1); assert.ok(!r.t.includes(String(COST)));
 });
+await t('더한 값: 묶음 소계를 더하면 공급가액, 부가세를 더하면 합계. 매달 내는 돈은 어디에도 안 섞인다', async () => {
+  for (let k = 1; k <= 60; k++) for (const vat of ['별도', '포함']) {
+    const q = C.cleanQuote(Q({ vat, items: L.KIT.map(([kind], i) => ({ name: kind, kind, qty: (i * k) % 7, price: ((i + 3) * k * 7919) % 900000, month: (i + k) % 5 === 0 })) })), d = C.publicDoc(q, () => false);
+    const by = (m) => q.items.filter((x) => x.qty > 0 && !!x.month === m).reduce((s, x) => s + x.price * x.qty, 0), all = (d.parts ? C.sumParts(d).reduce((s, p) => s + p.sum, 0) : by(false));
+    assert.equal(all, by(false)); assert.equal(vat === '별도' ? d.supply : d.total, all); assert.equal(d.supply + d.vat, d.total); if (d.month) assert.equal(vat === '별도' ? d.month.supply : d.month.total, by(true));
+  }
+  assert.match(C.vatNote({ vat: '별도' }), /별도/); assert.match(C.vatNote({ vat: '포함' }), /포함/);
+});
 console.log(n + '개 통과');
