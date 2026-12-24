@@ -224,7 +224,7 @@ $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftK
 $('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
 for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d) && $(d).matches(':modal')) $(d).close(); });
 // 뒤를 막지 않고 띄운 창은 브라우저가 Esc 로 닫아 주지 않는다
-document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'job', 'idea'].map($).find((x) => x.open); if (d) d.close(); });
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'job', 'idea'].map($).find((x) => x && x.open); if (d) d.close(); });
 $('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
 $('sayPic').innerHTML = photoBtn('say');
 setupIdea(() => { go('room-' + IDEA_ROOM); sync().then(() => { if (room === IDEA_ROOM) bottom(); }).catch(() => {}); });

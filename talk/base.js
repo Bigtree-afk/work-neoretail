@@ -100,7 +100,7 @@ export function picker(host, ph, onPick) {
 }
 
 /** 창을 연다. PC 에서 개선 요청 창이 떠 있으면 뒤를 막지 않게 연다 (그래야 연 화면도 캡처할 수 있다) */
-export function showDlg(d) { if (d.open) return; if ($('idea').open && !$('idea').matches(':modal')) d.show(); else d.showModal(); }
+export function showDlg(d) { if (d.open) return; const i = $('idea'); if (i && i.open && !i.matches(':modal')) d.show(); else d.showModal(); }
 
 // ── 사진 ───────────────────────────────────────────────────────────────
 /** 긴 변 1600px(side) JPEG 로 줄인다 (위치 정보 같은 부가 정보도 이때 빠진다) */
