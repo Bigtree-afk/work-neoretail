@@ -77,7 +77,7 @@ export function drawPages(doc, photos = []) {
 
   doc.items.forEach((x, i) => {
     const pic = pics && x.photo && photos[i], w = X.qty - 34 - X.name;
-    const n = wrap(x.name || '품목 이름', w, 11, true, 3), s = x.spec ? wrap(x.spec, w, 9.5, false, 4) : [];
+    const n = wrap(x.name || '품목 이름', w, 11, true, 3), s = x.spec ? wrap(x.spec, w, 9.5, false, 14) : [];
     const th = n.length * 14.5 + s.length * 12.5, h = Math.max(pic ? PIC + 9 : 30, th + 14);
     const part = (doc.parts || []).find((p) => p.at === i);
     if (y + h + (part ? 24 : 0) > H - M - 22) { page(); head(); }
@@ -88,8 +88,8 @@ export function drawPages(doc, photos = []) {
     s.forEach((l) => { text(l, X.name, ty - 1, { px: 9.5, color: SUB }); ty += 12.5; });
     const my = y + h / 2 + 4, none = x.price == null;
     text(won(x.qty), X.qty, my, { px: 10.5, right: true });
-    text(none ? '-' : x.price ? won(x.price) : '무상', X.price, my, { px: 10.5, right: true });
-    text(none ? '-' : won(x.price * x.qty), X.sum, my, { px: 10.5, bold: true, right: true });
+    text(x.inc ? '세트에 포함' : none ? '-' : x.price ? won(x.price) : '무상', X.price, my, { px: x.inc ? 9.5 : 10.5, right: true, color: x.inc ? SUB : INK });
+    text(x.inc ? '' : none ? '-' : won(x.price * x.qty), X.sum, my, { px: 10.5, bold: true, right: true });
     y += h; rule(y);
   });
 

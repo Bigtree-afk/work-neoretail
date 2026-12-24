@@ -10,7 +10,7 @@
 import { FROM_KEYS, blankQuote, cleanGuide, cleanQuote, live, missing, ordered, noPrice, priceKey, publicDoc, addDays, dayText, today, totals, won, VALID_DAYS } from './core.js';
 import { drawPages, fileName, pdfFile, toImage } from './pdf.js';
 import { docFile, fill, fromQuote, holds, parseTemplate, readTerms, valuesOf } from './contract.js';
-import { APART, JOBS, KIT, MONTHLY, KIT_GROUPS, choices, hear, placeOf, slotOf, tidy } from './listen.js';
+import { APART, INCLUDED, JOBS, KIT, MONTHLY, KIT_GROUPS, choices, hear, placeOf, slotOf, tidy } from './listen.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const FROM_LABEL = { name: '상호', ceo: '대표', biz: '사업자번호', address: '주소', phone: '전화', account: '입금 계좌' };
@@ -34,7 +34,7 @@ export async function mountQuotes(el, host) {
   function open(r) {
     S.q = r ? cleanQuote(r.quote) : fresh(); S.version = r ? r.version : 0; S.link = r ? r.link : null;
     const c = (r && r.contract) || {}; S.tpl = c.tpl || (S.templates[0] ? S.templates[0].name : ''); S.typed = c.values || {};
-    S.dirty = S.cdirty = false; S.next = S.file = S.undo = S.pick = S.preset = null; S.kept = {}; S.fail = ''; S.hear = S.heard = S.terms = S.termSay = ''; if (!r) S.tab = 'quote'; draw();
+    S.dirty = S.cdirty = false; S.next = S.file = S.undo = S.pick = S.preset = null; S.kept = {}; S.fail = ''; S.posQ = null; S.hear = S.heard = S.terms = S.termSay = ''; if (!r) S.tab = 'quote'; draw();
   }
 
   // ── 고르기: 줄마다 말한 것(kind)에 맞는 상품을 찾아 둔다. 목록에 있는 것만 후보가 된다 ──
@@ -42,7 +42,7 @@ export async function mountQuotes(el, host) {
   const info = (x) => { if (!side.has(x)) { const f = x.kind ? choices(x.kind, x.used, S.items, S.words) : { cands: [], key: '' }; side.set(x, { cands: f.cands, key: f.key, one: f.state === 'one' ? f.item : null, notes: f.note ? [f.note] : [] }); } return side.get(x); };
   function put(x, ref, learn) {
     const it = by.get(ref), n = info(x); if (!it) return;
-    Object.assign(x, { ref, name: tidy(it.name), spec: it.spec, photo: it.photo ? ref : null, used: x.used || it.cond === '중고' }); if (!n.said) { x.price = it.price; x.free = false; }
+    Object.assign(x, { ref, name: tidy(it.name), spec: it.spec, photo: it.photo ? ref : null, used: x.used || it.cond === '중고' }); if (x.inc) x.price = 0; else if (!n.said) { x.price = it.price; x.free = false; }
     if (learn && n.key) { S.words = [{ w: n.key, ref }, ...S.words.filter((p) => p.w !== n.key || p.ref !== ref)]; host.api('/api/quotes', { op: 'word', w: n.key, ref }).catch(() => {}); }
   }
   const line = (kind, qty, used) => ({ ref: '', name: '', spec: '', qty, price: null, free: false, photo: null, kind, used: !!used, ...(MONTHLY.has(kind) ? { month: true } : {}) });
@@ -51,16 +51,16 @@ export async function mountQuotes(el, host) {
   function seek(x, kit) {
     const n = info(x), g = !x.used && S.guide.find((y) => y.kind === (n.slot || x.kind)); if (x.name) return;
     if (n.one && !(kit && g)) { put(x, n.one); return; } if (!g) return;
-    x.name = g.name || g.kind; x.spec = g.spec; if (!n.said) { x.price = g.price; x.free = false; } n.guide = g;
+    x.name = g.name || g.kind; x.spec = g.spec; if (x.inc) x.price = 0; else if (!n.said) { x.price = g.price; x.free = false; } n.guide = g;
     const pic = g.model && S.items.find((y) => y.photo && flatly(`${y.name} ${y.model || ''}`).includes(flatly(g.model))); if (pic) x.photo = pic.ref;
   }
   /** 포스 n대 구성을 깐다. 이미 깔려 있으면 수량만 바꾼다 */
   function layKit(n, used, price) {
     for (const [kind, f] of KIT) {
       let x = S.q.items.find((y) => y.kind === kind); const body = kind === '포스';
-      if (x) x.qty = f(n); else { x = line(kind, f(n), used && body); S.q.items.push(x); }
+      if (x) x.qty = f(n); else { x = line(kind, f(n), used && body); if (INCLUDED.has(kind)) x.inc = true; S.q.items.push(x); }
       if (body && price != null) { info(x).said = true; x.price = price; x.free = !price; }
-      seek(x, true); if (!x.name && JOBS.has(kind)) x.name = kind;
+      seek(x, true); if (!x.name && (JOBS.has(kind) || x.inc)) { x.name = kind; if (x.inc) x.price = 0; }
     }
   }
   function takeHeard(text) {
@@ -71,6 +71,7 @@ export async function mountQuotes(el, host) {
       if (l.kit) { layKit(l.qty, l.used, l.price); done.push(null); continue; }
       const fee = /프로그램.*사용료|사용료.*프로그램/.test(l.say), at = fee ? '포스 프로그램 사용료' : slotOf(l.w), old = at && S.q.items.find((y) => y.kind === at && !done.includes(y)), x = old || line('', 0, false);
       if (!old) S.q.items.push(x);
+      if (l.price != null) delete x.inc;
       Object.assign(x, { ref: '', name: '', spec: '', photo: null, kind: l.say.slice(0, 60), used: !!l.used, qty: l.qtySaid || !x.qty ? l.qty : x.qty, price: l.price, free: l.price === 0 });
       side.set(x, { cands: l.cands, key: l.key, one: l.item, slot: fee || !l.w.codes.length && flatly(at).includes(flatly(l.say)) ? at : '', notes: l.notes.filter((s) => l.qtySaid || !/수량을 말하지/.test(s) || x.qty === 1), said: l.price != null });
       if (/사용료|매달|매월|월\s*\d/.test(l.say)) x.month = true; else delete x.month;
@@ -88,7 +89,7 @@ export async function mountQuotes(el, host) {
     const rest = r.rest.filter((w) => !S.q.to.name.replace(/\s/g, '').includes(w.replace(/\s/g, ''))), pickN = live(S.q).filter((x) => !x.name).length;
     S.heard = !r.lines.length ? '장비를 찾지 못했어요. 장비 이름과 수량을 적어 주세요' : `${r.lines.length}가지를 넣었어요.${pickN ? ` ${pickN}가지는 상품을 골라 주세요.` : ''}${at ? ` 받는 분은 ‘${S.q.to.name}’${at.store ? '' : ' (등록하지 않은 매장)'}이에요.` : ''}${rest.length ? ` 넣지 않은 말: ${rest.slice(0, 8).join(', ')}` : ''}`;
     if (r.lines.length) S.hear = ''; else S.undo = null;
-    S.dirty = true; S.pick = live(S.q).find((x) => !x.name) || null; draw();
+    S.dirty = true; S.posQ = null; S.pick = live(S.q).find((x) => !x.name) || null; draw();
   }
 
   // ── 말하기: 브라우저의 받아쓰기를 쓴다. 말소리는 브라우저를 만든 회사로 가서 글이 되어 돌아온다 (work 서버로는 글만 온다) ──
@@ -190,8 +191,10 @@ export async function mountQuotes(el, host) {
     </div>
     <div class="card qt-pad"><div id="qtAct"></div><div id="qtPages" class="qt-pages" aria-label="견적서 미리보기"></div></div></div>`;
   }
+  /** 고른 회사 정보에서 견적서에 나오는 것과 비어 있는 것 */
+  const holesHtml = () => { const f = S.q.from, no = ['ceo', 'biz', 'address', 'phone', 'account'].filter((k) => !f[k]).map((k) => FROM_LABEL[k]); return `<small>${esc([f.ceo && '대표 ' + f.ceo, f.biz && '사업자번호 ' + f.biz, f.address].filter(Boolean).join(' · '))}</small>${no.length ? `<p class="qt-gap">견적서에 안 나와요: ${esc(no.join(', '))}. ${S.admin ? '<button class="btn btn-outline btn-sm" data-do="tab" data-tab="set">회사 정보 채우기</button>' : '관리자가 회사·계약서 양식에서 적으면 나와요'}</p>` : ''}`; };
   /** 견적 내는 회사. 고르지 않으면 내보낼 수 없다. 전에 저장한 회사가 지금 목록에 없으면 그 이름도 보여 준다 */
-  const fromHtml = () => { const n = S.q.from.name, l = S.suppliers.map((s) => s.name); return `<div class="qt-from ${n ? '' : 'todo'}"><b>견적 내는 회사</b><div class="qt-btns" role="group" aria-label="견적 내는 회사">${[...l, ...(n && !l.includes(n) ? [n] : [])].map((s) => `<button class="btn btn-outline btn-sm" data-do="from" data-name="${esc(s)}" aria-pressed="${s === n}">${esc(s)}</button>`).join('') || '<small>등록된 회사가 없어요</small>'}</div>${n || !l.length ? '' : '<small>먼저 골라 주세요. 고른 회사 이름으로 견적서와 계약서가 나가요</small>'}</div>`; };
+  const fromHtml = () => { const n = S.q.from.name, l = S.suppliers.map((s) => s.name); return `<div class="qt-from ${n ? '' : 'todo'}"><b>견적 내는 회사</b><div class="qt-btns" role="group" aria-label="견적 내는 회사">${[...l, ...(n && !l.includes(n) ? [n] : [])].map((s) => `<button class="btn btn-outline btn-sm" data-do="from" data-name="${esc(s)}" aria-pressed="${s === n}">${esc(s)}</button>`).join('') || '<small>등록된 회사가 없어요</small>'}</div>${n ? holesHtml() : ''}${n || !l.length ? '' : '<small>먼저 골라 주세요. 고른 회사 이름으로 견적서와 계약서가 나가요</small>'}</div>`; };
   // ── 프리셋: 포스 n대 세트(정해 둔 구성)와 직원이 저장한 구성. 누르면 장비가 한 번에 깔린다 ──
   function presetHtml() {
     const p = S.preset, on = live(S.q).length;
@@ -205,9 +208,10 @@ export async function mountQuotes(el, host) {
       ${S.heard && S.laid ? `<p class="qt-heard">${esc(S.heard)} ${S.undo ? '<button class="btn btn-outline btn-sm" data-do="unhear">되돌리기</button>' : ''}</p>` : ''}</div>`;
   }
   // ── 계산대와 저울: 이 견적에 넣기 | 따로 견적 | 업체에 직접 결제 (비고에 적는다) ──
-  const DIRECT = { 계산대: '계산대는 매장에서 업체에 직접 결제하시는 금액이라 이 견적에 들어 있지 않습니다.', 저울: '저울은 매장에서 저울 업체에 직접 결제하시는 금액이라 이 견적에 들어 있지 않습니다.' };
+  const GROUP = { 계산대: '포스 다이', 저울: '저울' };
+  const DIRECT = { 계산대: '포스 다이(계산대)는 매장에서 업체에 직접 결제하시는 금액이라 이 견적에 들어 있지 않습니다.', 저울: '저울은 매장에서 저울 업체에 직접 결제하시는 금액이라 이 견적에 들어 있지 않습니다.' };
   const ofGroup = (g) => S.q.items.filter((x) => APART[g].includes(x.kind)), modeOf = (g) => (ofGroup(g).some((x) => x.qty > 0) ? 'in' : S.q.memo.includes(DIRECT[g]) ? 'direct' : 'apart');
-  const apartHtml = () => (S.q.items.some((x) => APART.계산대.includes(x.kind)) && S.q.items.some((x) => x.kind === '포스' && x.qty > 0) ? `<div class="qt-apart">${Object.keys(APART).map((g) => { const m = modeOf(g); return `<div><b>${g}</b><span class="qt-seg" role="group" aria-label="${g} 견적 방법">${[['in', '이 견적에 넣기'], ['apart', '따로 견적'], ['direct', '업체에 직접 결제']].map(([k, t]) => `<button data-do="apart" data-g="${g}" data-m="${k}" aria-pressed="${m === k}">${t}</button>`).join('')}</span>${m === 'apart' ? `<button class="btn btn-outline btn-sm" data-do="split" data-g="${g}">${g} 견적서 만들기</button>` : ''}</div>`; }).join('')}</div>` : '');
+  const apartHtml = () => (S.q.items.some((x) => APART.계산대.includes(x.kind)) && S.q.items.some((x) => x.kind === '포스' && x.qty > 0) ? `<div class="qt-apart">${Object.keys(APART).map((g) => { const m = modeOf(g); return `<div><b>${GROUP[g]}</b><span class="qt-seg" role="group" aria-label="${GROUP[g]} 견적 방법">${[['in', '이 견적에 넣기'], ['apart', '따로 견적'], ['direct', '업체에 직접 결제']].map(([k, t]) => `<button data-do="apart" data-g="${g}" data-m="${k}" aria-pressed="${m === k}">${t}</button>`).join('')}</span>${m === 'apart' ? `<button class="btn btn-outline btn-sm" data-do="split" data-g="${g}">${GROUP[g]} 견적서 만들기</button>` : ''}</div>`; }).join('')}</div>` : '');
   const posN = () => (S.q.items.find((x) => x.kind === '포스') || {}).qty || 1;
   function setApart(g, m) {
     const l = ofGroup(g), on = l.some((x) => x.qty > 0); if (on) S.kept[g] = l.map((x) => [x.kind, x.qty]);
@@ -218,15 +222,20 @@ export async function mountQuotes(el, host) {
   }
   const redraw = () => { const b = $('.qt-pre'); if (b) b.outerHTML = presetHtml(); };
   const keepUndo = (text = '') => { S.undo = { items: structuredClone(S.q.items), vat: S.q.vat, to: { ...S.q.to }, storeId: S.q.storeId, memo: S.q.memo, text }; };
-  function laid(msg) { S.heard = msg; S.laid = true; S.dirty = true; S.preset = null; S.pick = live(S.q).find((x) => !x.name) || null; draw(); }
+  function laid(msg) { S.posQ = null; S.heard = msg; S.laid = true; S.dirty = true; S.preset = null; S.pick = live(S.q).find((x) => !x.name) || null; draw(); }
   /** 수량 0 인 줄을 구성표의 묶음대로 보여 준다 */
   function zeros(off) {
     const cell = ([x, i]) => `<label>${esc(x.kind || x.name || '이름 없는 줄')}<input data-z="${i}" inputmode="numeric" value="0"></label>`, left = new Set(off);
     const part = (title, l) => { l.forEach((r) => left.delete(r)); return l.length ? `<section><h4>${esc(title)}</h4><div>${l.map(cell).join('')}</div></section>` : ''; };
     return KIT_GROUPS.map(([g, kinds]) => part(g, kinds.flatMap((k) => off.filter(([x]) => x.kind === k)))).join('') + part('그 밖', [...left]);
   }
+  /** 세트에 포함된 장비는 포스 대수를 따라간다. 포스를 빼면 함께 빠진다 (직원이 수량을 달리 적은 줄은 그대로) */
+  function follow() {
+    const n = S.q.items.filter((x) => x.kind === '포스').reduce((s, x) => s + x.qty, 0), was = S.posQ; S.posQ = n;
+    if (was != null && was !== n) for (const x of S.q.items) if (x.inc && x.qty === was) x.qty = n;
+  }
   function rows() {
-    const box = $('#qtRows'); if (!box) return;
+    const box = $('#qtRows'); if (!box) return; follow();
     const all = S.q.items.map((x, i) => [x, i]), on = all.filter(([x]) => x.qty > 0), off = all.filter(([x]) => !(x.qty > 0));
     box.innerHTML = (on.map(([x, i], k) => rowHtml(x, i, k)).join('') || '<p class="qt-none">위에 쭉 적거나, 장비를 검색해 넣어 주세요</p>')
       + (off.length ? `<div class="qt-zero"><b>수량이 0이라 견적서에서 빠져요. 필요한 것만 수량을 적어 주세요</b>${zeros(off)}
@@ -240,13 +249,13 @@ export async function mountQuotes(el, host) {
     return `<div class="qt-row ${ask ? 'ask' : ''}" data-i="${i}"><div class="qt-ph qt-ac"><button data-do="pic" title="사진 바꾸기" aria-label="${esc(x.name || x.kind)} 사진 바꾸기">${p && p.photo ? thumb(p) : '<span>사진<br>고르기</span>'}</button>
         <span class="qt-pick" hidden><input id="quotePhotoInput-${i}" autocomplete="off" placeholder="사진 있는 상품 검색" data-ac="quotePhoto" data-key="${i}">${x.photo ? '<button class="btn btn-outline btn-sm" data-do="nopic">사진 빼기</button>' : ''}<span id="quotePhotoSuggest-${i}" class="qt-sug" style="display:none"></span></span></div>
       <div class="qt-nm">${x.kind ? `<span class="qt-kind">${esc(x.kind)}</span>` : ''}
-        ${ask ? `<p class="qt-gap">${n.cands.length ? '어느 상품인지 골라 주세요' : `${x.used ? '중고 상품이 ' : ''}목록에 없어요`}</p>` : `<input data-k="name" value="${esc(x.name)}" placeholder="품목 이름" aria-label="품목 이름"><input data-k="spec" value="${esc(x.spec)}" placeholder="규격이나 설명" aria-label="규격이나 설명">`}
+        ${ask ? `<p class="qt-gap">${n.cands.length ? '어느 상품인지 골라 주세요' : `${x.used ? '중고 상품이 ' : ''}목록에 없어요`}</p>` : `<input data-k="name" value="${esc(x.name)}" placeholder="품목 이름" aria-label="품목 이름"><textarea data-k="spec" rows="${Math.min(10, Math.max(1, String(x.spec || '').split('\n').length))}" placeholder="규격이나 설명" aria-label="규격">${esc(x.spec)}</textarea>`}
         <span class="qt-tools"><span class="qt-seg" role="group" aria-label="신품 중고"><button data-do="cond" data-u="" aria-pressed="${!x.used}">신품</button><button data-do="cond" data-u="1" aria-pressed="${!!x.used}">중고</button></span>
           <button class="btn btn-outline btn-sm" data-do="month" aria-pressed="${!!x.month}" title="켜면 견적 합계에 넣지 않고 매달 내는 사용료로 따로 적어요">매달</button>${x.kind || x.ref ? `<button class="btn btn-outline btn-sm" data-do="choose" aria-expanded="${open_}">${open_ ? '닫기' : ask ? '상품 고르기' : '바꾸기'}</button>` : ''}${ask ? '<button class="btn btn-outline btn-sm" data-do="asis">이름만 넣기</button>' : ''}</span>
         ${notes.map((t) => `<small class="warn">${esc(t)}</small>`).join('')}</div>
-      <label>수량<input data-k="qty" inputmode="numeric" value="${won(x.qty)}"></label><label>단가<input data-k="price" inputmode="numeric" value="${x.price == null ? '' : won(x.price)}" placeholder="적어 주세요" class="${noPrice(x) ? 'need' : ''}">
-        ${n.guide && !x.free && x.price === n.guide.price && !src ? `<small class="${/20(?:1\d|2[0-3])/.test(n.guide.at) ? 'warn' : ''}">${esc(n.guide.at || '대략')}값</small>` : ''}${x.free ? '<small>무상 <button class="qt-a" data-do="unfree">취소</button></small>' : src ? `<small class="${src.price != null && src.price !== x.price ? 'warn' : ''}">${src.price == null ? '저장된 판매가 없음' : src.price === x.price ? '저장된 판매가' : `저장된 판매가 ${won(src.price)}원`}</small>` : ''}</label>
-      <strong>${x.price == null ? '' : won(x.price * x.qty) + '원'}</strong>
+      <label>수량<input data-k="qty" inputmode="numeric" value="${won(x.qty)}"></label><label>단가<input data-k="price" inputmode="numeric" value="${x.price == null || x.inc ? '' : won(x.price)}" placeholder="${x.inc ? '세트에 포함' : '적어 주세요'}" class="${noPrice(x) ? 'need' : ''}">
+        ${x.inc || INCLUDED.has(x.kind) ? `<small><button class="qt-a" data-do="inc">${x.inc ? '값 따로 적기' : '세트에 포함으로'}</button></small>` : ''}${n.guide && !x.free && x.price === n.guide.price && !src ? `<small class="${/20(?:1\d|2[0-3])/.test(n.guide.at) ? 'warn' : ''}">${esc(n.guide.at || '대략')}값</small>` : ''}${x.inc ? '' : x.free ? '<small>무상 <button class="qt-a" data-do="unfree">취소</button></small>' : src ? `<small class="${src.price != null && src.price !== x.price ? 'warn' : ''}">${src.price == null ? '저장된 판매가 없음' : src.price === x.price ? '저장된 판매가' : `저장된 판매가 ${won(src.price)}원`}</small>` : ''}</label>
+      <strong>${x.price == null ? '' : x.inc ? '포함' : won(x.price * x.qty) + '원'}</strong>
       <span class="qt-mv"><button data-do="up" aria-label="위로" ${k ? '' : 'disabled'}>▲</button><button data-do="del" aria-label="${esc(x.name || x.kind)} 빼기">✕</button></span>
       ${open_ ? `<div class="qt-cands">${n.cands.slice(0, S.more ? 60 : 6).map((r) => by.get(r)).filter(Boolean).map((c) => `<button data-do="put" data-ref="${esc(c.ref)}">${opt(c)}</button>`).join('')}${n.cands.length > 6 && !S.more ? `<button class="btn btn-outline btn-sm" data-do="more">나머지 ${n.cands.length - 6}개 보기</button>` : ''}
         <span class="qt-ac"><input id="quoteSwapInput-${i}" autocomplete="off" placeholder="다른 이름이나 모델로 검색" data-ac="quoteSwap" data-key="${i}"><span id="quoteSwapSuggest-${i}" class="qt-sug" style="display:none"></span></span></div>` : ''}</div>`;
@@ -256,7 +265,7 @@ export async function mountQuotes(el, host) {
     const gap = missing(cleanQuote(S.q)), t = totals(S.q), off = S.busy ? 'disabled' : '', l = S.link;
     const live_ = l && l.until > Date.now(), names = (a) => esc(a.slice(0, 4).map((x) => x.name || x.kind || '이름 없는 줄').join(', ') + (a.length > 4 ? ` 외 ${a.length - 4}개` : ''));
     const blank = live(S.q).filter((x) => !x.name), free = live(S.q).filter((x) => x.name && noPrice(x)), rest = gap.filter((s) => !/^(고르지 않은 장비|가격\(|가격 확인)/.test(s));
-    const src = live(S.q).map((x) => [x, by.get(x.ref)]), diff = src.filter(([x, y]) => y && y.price != null && y.price !== x.price).map(([x]) => x), about = src.filter(([x, y]) => !y && !x.free && info(x).guide && info(x).guide.price === x.price).map(([x]) => x), unknown = src.filter(([x, y]) => !x.free && (!y || y.price == null) && !about.includes(x)).map(([x]) => x);
+    const src = live(S.q).map((x) => [x, by.get(x.ref)]), diff = src.filter(([x, y]) => !x.inc && y && y.price != null && y.price !== x.price).map(([x]) => x), about = src.filter(([x, y]) => !y && !x.free && info(x).guide && info(x).guide.price === x.price).map(([x]) => x), unknown = src.filter(([x, y]) => !x.free && !x.inc && (!y || y.price == null) && !about.includes(x)).map(([x]) => x);
     box.innerHTML = `<div class="qt-sum"><span>합계, 부가세 포함</span><b>${won(t.total)}원</b></div>${t.month ? `<div class="qt-sum mon"><span>매달 내는 사용료, 부가세 포함</span><b>${won(t.month.total)}원</b></div>` : ''}
       ${rest.length ? `<p class="qt-gap">아직 비어 있어요: ${esc(rest.join(', '))}</p>` : ''}
       ${blank.length ? `<div class="qt-check"><p><b>고르지 않은 장비 ${blank.length}개</b> ${names(blank)}</p><button class="btn btn-outline btn-sm" data-do="dropblank">모두 견적서에서 빼기</button></div>` : ''}
@@ -328,7 +337,7 @@ export async function mountQuotes(el, host) {
   const setHtml = () => `<div class="card qt-pad"><h3>견적 내는 회사</h3><div id="qtSup">${[...S.suppliers, {}].map((s) => `<div class="qt-f qt-supr">${FROM_KEYS.map((k) => `<label style="width:${k === 'address' || k === 'account' ? '260px' : '150px'}">${FROM_LABEL[k]}<input data-s="${k}" value="${esc(s[k])}"></label>`).join('')}</div>`).join('')}</div>
       <p class="qt-none">상호를 지우고 저장하면 그 회사가 빠져요. 이미 저장한 견적은 그대로예요.</p>
       <h3>프리셋의 대략 가격</h3><details class="qt-guide"><summary>장비 ${S.guide.length}가지의 이름, 규격, 단가</summary><p class="qt-none">포스 n대 프리셋을 누르면 이 값이 깔려요. 이름과 단가를 모두 비우면 빠져요. 모델을 적어 두면 상품 목록의 그 모델 사진을 써요.</p>
-        ${KIT.map(([k]) => { const g = S.guide.find((y) => y.kind === k) || {}; return `<div class="qt-f qt-gd" data-kind="${esc(k)}"><b>${esc(k)}</b>${[['name', '견적서에 적을 이름', 170], ['spec', '규격', 230], ['model', '모델', 100], ['price', '단가', 100], ['at', '언제 값', 110]].map(([f, t, w]) => `<label style="width:${w}px">${t}<input data-gd="${f}" ${f === 'price' ? 'inputmode="numeric" data-n' : ''} value="${esc(f === 'price' ? numText(g.price) : g[f])}"></label>`).join('')}</div>`; }).join('')}</details>
+        ${KIT.map(([k]) => { const g = S.guide.find((y) => y.kind === k) || {}; return `<div class="qt-f qt-gd" data-kind="${esc(k)}"><b>${esc(k)}</b>${[['name', '견적서에 적을 이름', 170], ['spec', '규격', 230], ['model', '모델', 100], ['price', '단가', 100], ['at', '언제 값', 110]].map(([f, t, w]) => f === 'spec' ? `<label style="width:${w}px">${t}<textarea data-gd="spec" rows="2">${esc(g.spec)}</textarea></label>` : `<label style="width:${w}px">${t}<input data-gd="${f}" ${f === 'price' ? 'inputmode="numeric" data-n' : ''} value="${esc(f === 'price' ? numText(g.price) : g[f])}"></label>`).join('')}</div>`; }).join('')}</details>
       <h3>계약서 양식</h3><div id="qtTpls">${[...(S.src || []), ''].map((t, i) => `<details ${t ? '' : 'class="add"'}><summary>${esc(t ? (parseTemplate(t) || { name: '읽지 못한 양식' }).name : '양식 더하기')}</summary><textarea data-t rows="16" spellcheck="false" aria-label="계약서 양식 ${i + 1}">${esc(t)}</textarea></details>`).join('')}</div>
       <div class="qt-btns"><button class="btn btn-primary" data-do="setsave">저장</button><label class="btn btn-outline qt-file">설정 파일 불러오기<input type="file" id="qtSetFile" accept=".json,application/json"></label></div></div>`;
 
@@ -381,7 +390,7 @@ export async function mountQuotes(el, host) {
     blank: () => { S.q.items.push(line('', 1, false)); rows(); touch(); $(`.qt-row[data-i="${S.q.items.length - 1}"] [data-k=name]`).focus(); },
     del: (b, i) => { S.q.items.splice(i, 1); rows(); touch(); }, up: (b, i) => { let j = i - 1; while (j > 0 && !(S.q.items[j].qty > 0)) j--; if (j >= 0) S.q.items.splice(j, 0, S.q.items.splice(i, 1)[0]); rows(); touch(); },
     hear: () => { const t = S.hear.trim(); if (S.mic) { S.mic.on = false; S.mic.r.stop(); } if (!t) { say('먼저 말하거나 적어 주세요', true); $('#qtHear').focus(); return; } takeHeard(t); },
-    mic, unhear: () => { const u = S.undo; if (!u) return; Object.assign(S.q, { items: u.items, vat: u.vat, to: u.to, storeId: u.storeId, memo: u.memo }); if (!S.laid) S.hear = u.text; S.undo = S.pick = null; S.heard = '넣기 전으로 되돌렸어요'; S.dirty = true; draw(); },
+    mic, unhear: () => { const u = S.undo; if (!u) return; Object.assign(S.q, { items: u.items, vat: u.vat, to: u.to, storeId: u.storeId, memo: u.memo }); if (!S.laid) S.hear = u.text; S.undo = S.pick = null; S.heard = '넣기 전으로 되돌렸어요'; S.posQ = null; S.dirty = true; draw(); },
     kit: (b) => { const n = Math.min(99, Number(b.dataset.n || String($('#qtKitN').value).replace(/\D/g, '')) || 0); if (!n) { say('포스 대수를 적어 주세요', true); return; } if (!b.dataset.n) S.kitN = n; keepUndo(); layKit(n, false, null); S.kept = {}; laid(`포스 ${n}대 매장에 들어가는 장비를 깔았어요. 가격은 대략값이니 확인해 주세요.`); },
     preset: (b) => {
       const p = S.presets.find((x) => x.id === b.dataset.id); if (!p) return; keepUndo(); S.q.items = cleanQuote({ items: p.items }).items; if (p.memo && !S.q.memo) S.q.memo = p.memo;
@@ -393,8 +402,9 @@ export async function mountQuotes(el, host) {
     split: (b) => { const g = b.dataset.g; run(async () => {
       const from = S.q, was = new Map(S.kept[g] || []); await save(); const q = fresh(), n = posN();
       Object.assign(q, { to: { ...from.to }, storeId: from.storeId, from: { ...from.from }, staff: { ...from.staff }, date: from.date, valid: from.valid, vat: from.vat, items: KIT.filter(([k]) => APART[g].includes(k)).map(([k, f]) => { const old = from.items.find((x) => x.kind === k); return { ...(old ? structuredClone(old) : line(k, 0, false)), qty: was.size ? was.get(k) || 0 : f(n) }; }) });
-      setTimeout(() => { open(null); S.q = q; q.items.forEach((x) => { side.delete(x); seek(x, true); }); S.dirty = true; draw(); say(`먼저 만든 견적 ${from.no}은 저장했어요. 이건 같은 매장의 ${g} 견적서예요`); });
+      setTimeout(() => { open(null); S.q = q; q.items.forEach((x) => { side.delete(x); seek(x, true); }); S.posQ = null; S.dirty = true; draw(); say(`먼저 만든 견적 ${from.no}은 저장했어요. 이건 같은 매장의 ${GROUP[g]} 견적서예요`); });
     }); },
+    inc: (b, i) => { const x = S.q.items[i]; if (x.inc) { const g = S.guide.find((y) => y.kind === x.kind), it = by.get(x.ref); delete x.inc; x.price = it && it.price != null ? it.price : g ? g.price : null; } else { x.inc = true; x.price = 0; x.free = false; } rows(); touch(); },
     from: (b) => { const s = S.suppliers.find((x) => x.name === b.dataset.name); if (!s) return; S.q.from = { ...s }; $('#qtFrom').innerHTML = fromHtml(); touch(); },
     month: (b, i) => { const x = S.q.items[i]; if (x.month) delete x.month; else x.month = true; rows(); touch(); },
     prenew: () => { if (!live(S.q).length) { say('먼저 장비를 넣고 저장해 주세요', true); return; } S.preset = { name: '' }; redraw(); $('#qtPreName').focus(); },
@@ -434,6 +444,7 @@ export async function mountQuotes(el, host) {
       if (bad) throw new Error('읽지 못한 계약서 양식이 있어요. 첫 줄의 @이름과 --- 줄을 확인해 주세요');
       const guide = cleanGuide([...el.querySelectorAll('.qt-gd')].map((r) => ({ kind: r.dataset.kind, ...Object.fromEntries([...r.querySelectorAll('[data-gd]')].map((i) => [i.dataset.gd, i.value])) })));
       take(await host.api('/api/quotes', { op: 'settings', suppliers, templates, guide })); if (!S.q.from.name && S.suppliers.length === 1) S.q.from = { ...S.suppliers[0] };
+      const now = S.suppliers.find((s) => s.name === S.q.from.name); if (now && JSON.stringify(now) !== JSON.stringify(S.q.from)) { S.q.from = { ...now }; S.dirty = true; }   // 열어 둔 견적에도 새 정보를 넣는다
       setTimeout(() => { draw(); say('저장했어요'); });
     }),
   };
@@ -454,7 +465,7 @@ export async function mountQuotes(el, host) {
     if (r && t.dataset.k) {
       const x = q.items[+r.dataset.i], k = t.dataset.k, n = v.replace(/[^0-9]/g, '');
       x[k] = k === 'price' ? (n === '' ? null : Number(n)) : k === 'qty' ? Number(n) : v;
-      if (k === 'price') { x.free = false; info(x).said = true; t.classList.toggle('need', noPrice(x)); } r.querySelector('strong').textContent = x.price == null ? '' : won(x.price * x.qty) + '원'; touch(); return;
+      if (k === 'price') { x.free = false; if (x.price) delete x.inc; info(x).said = true; t.classList.toggle('need', noPrice(x)); } r.querySelector('strong').textContent = x.price == null ? '' : won(x.price * x.qty) + '원'; touch(); return;
     }
     const set = { 'quoteStoreInput-q': () => { q.to.name = v; q.storeId = ''; storeNote(); }, qtPerson: () => { q.to.person = v; }, qtStaff: () => { q.staff.name = v; }, qtStaffTel: () => { q.staff.phone = v; }, qtMemo: () => { q.memo = v; },  qtVat: () => { q.vat = v; },
       qtValid: () => { if (v) q.valid = v; },
@@ -464,7 +475,7 @@ export async function mountQuotes(el, host) {
   el.addEventListener('change', async (e) => {
     // 수량이 0 이 되거나 0 에서 벗어나면 줄이 자리를 옮긴다. 적는 중에 움직이지 않게 다 적은 뒤에
     const d = e.target.dataset, r = e.target.closest('.qt-row'), z = d.z ? S.q.items[+d.z] : null, n = Number(String(e.target.value).replace(/\D/g, ''));
-    if (z && n) { z.qty = Math.min(9999, n); seek(z, true); if (!z.name) S.pick = z; rows(); touch(); redraw(); } else if (r && d.k === 'qty') { if (!n) rows(); redraw(); }
+    if (z && n) { z.qty = Math.min(9999, n); seek(z, true); if (!z.name) S.pick = z; rows(); touch(); redraw(); } else if (r && d.k === 'qty') { const pos = (S.q.items[+r.dataset.i] || {}).kind === '포스'; if (!n || pos) rows(); if (pos) touch(); redraw(); }
     if (e.target.id === 'qtTpl') { S.tpl = e.target.value; S.cdirty = true; draw(); }
     if (e.target.id === 'qtSetFile' && e.target.files[0]) {
       try { const j = JSON.parse(await e.target.files[0].text()); if (Array.isArray(j.suppliers)) S.suppliers = j.suppliers; if (Array.isArray(j.templates)) S.src = j.templates; if (Array.isArray(j.guide)) S.guide = cleanGuide(j.guide); draw(); say('파일을 읽었어요. 확인하고 저장을 눌러 주세요'); } catch (_) { say('읽지 못한 파일이에요', true); }
