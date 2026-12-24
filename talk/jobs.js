@@ -230,7 +230,7 @@ function acts(j, at, on, done, k) {
   const b = (m, t) => `<button type="button" class="mini" data-act="${m}" data-id="${esc(j.id)}" data-at="${at}"${on && open.mode === m ? ' aria-pressed="true"' : ''}>${t}</button>`;
   if (done) return b('again', '다시 접수');
   const ship = canShip(j), gear = k === 'equip' || k === 'sale';
-  return [k === 'quote' && b('sent', j.quoteSentAt ? '다시 보냄' : '보냈어요'), k === 'quote' && S.links[j.sub] && `<a class="mini" href="${esc(S.links[j.sub])}#job=${encodeURIComponent(j.id)}" target="_blank" rel="noopener">${j.sub === 'offer' ? '제안서' : '견적서'} 만들기</a>`,
+  return [k === 'quote' && b('sent', j.quoteSentAt ? '다시 보냄' : '보냈어요'), k === 'quote' && S.links[j.sub || 'quote'] && `<a class="mini" href="${esc(S.links[j.sub || 'quote'])}#job=${encodeURIComponent(j.id)}"${isPhone ? '' : ' target="_blank" rel="noopener"'}>${j.sub === 'offer' ? '제안서' : '견적서'} ${j.quoteId ? '열기' : '만들기'}</a>`,
     b('done', k === 'quote' ? '계약·마감' : '완료'), b('more', '추가 작업'), b('note', '메모·사진'), k === 'stock' && stageNo(j) < STAGES.length - 1 && b('stage', STAGES[stageNo(j) + 1] + ' 단계로'),
     canAssign(j) && !(gear && j.shippedAt) && b('assign', (gear ? '직배 ' : '') + '담당 ' + (whoOf(j) ? '바꾸기' : '정하기')),
     isDirect(j) && !j.shippedAt && whoOf(j) === S.me.name && b('plan', j.scheduleDate ? '일정 바꾸기' : '일정 적기'), b('equip', equipText(j) ? '장비 바꾸기' : '장비 적기'),
@@ -332,7 +332,7 @@ document.addEventListener('click', (e) => {
     else if (act === 'equip') { closeJob(); startNew({ edit: { id, action: 'equip' }, equip: eqCopy(j), sendBy: SEND[j.sendBy] ? j.sendBy : '' }); return; }
     else if (act === 'check') { closeJob(); startNew({ ...again(j), text: j.asRequest || j.supplyMemo || j.notes || '', assignee: whoOf(j), edit: { id, action: 'check' }, unknown: false }); return; } else if (act === 'again') {
       closeJob(); startNew(again(j)); return;
-    } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), outcome: '', how: '', shipBy: '', sendBy: SEND[j.sendBy] ? j.sendBy : '', time: j.scheduleTime || '', date: act === 'plan' ? j.scheduleDate || '' : kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', valid: validFrom(kstDay(Date.now())), amount: comma(j.quoteAmount || ''), photos: [] } };
+    } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), outcome: '', how: '', shipBy: '', sendBy: SEND[j.sendBy] ? j.sendBy : '', time: j.scheduleTime || '', date: act === 'plan' ? j.scheduleDate || '' : kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', valid: j.quoteValid >= kstDay(Date.now()) ? j.quoteValid : validFrom(kstDay(Date.now())), amount: comma(j.quoteAmount || ''), photos: [] } };
     drawAll(); return;
   }
   if (go === 'save') save(); else if (go === 'act') doAct();

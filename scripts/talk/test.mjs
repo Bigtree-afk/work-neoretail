@@ -14,6 +14,7 @@ import { b64urlDecode as unb64, b64urlEncode as b64, verifySession } from '../..
 import { d1JobsPost } from '../../functions/_shared/jobs-d1.js';
 import { onRequestGet as docsGet, onRequestPost as docsPost } from '../../functions/api/talk/docs.js';
 import * as D from '../../talk/doc-rules.js';
+import { onRequestPost as quotesPost } from '../../functions/api/quotes.js';
 import * as C from '../../talk/job-rules.js';
 
 globalThis.fetch = async () => { throw new Error('시험 중에는 네트워크를 쓰지 않는다'); };
@@ -293,8 +294,26 @@ await t('견적: 보냄, 만료, 다시 보냄, 계약까지 한 업무로 이�
 });
 await t('견적서 화면으로 넘기는 내용: 매장, 요청 글, 장비만 주고 전화번호는 빼고, 주소를 적어야 단추가 나옴', async () => {
   const env = mk(), j = (await send(env, NEW('quote', 'quote', { text: '포스 두 대', contactPhone: '010-0000-0000', equip: [{ name: '포스', productId: 'p1', qty: 2 }] }))).jobs[0], a = (await send(env, AS())).jobs[0];
-  assert.deepEqual((await get(env, '?quote=' + j.id)).draft, { jobId: j.id, sub: 'quote', storeId: j.storeId, storeName: j.storeName, text: '포스 두 대', items: [{ productId: 'p1', name: '포스', qty: 2 }] }); assert.equal((await get(env, '?quote=' + a.id)).error, 'bad_request');
+  assert.deepEqual((await get(env, '?quote=' + j.id)).draft, { jobId: j.id, sub: 'quote', storeId: j.storeId, storeName: j.storeName, text: '포스 두 대', quoteId: '', items: [{ productId: 'p1', name: '포스', qty: 2 }] }); assert.equal((await get(env, '?quote=' + a.id)).error, 'bad_request');
   assert.deepEqual((await get(env)).links, {}); assert.deepEqual((await get(mk({ TALK_QUOTE: '/m/quote/', TALK_OFFER: '//evil.example' }))).links, { quote: '/m/quote/' });
+});
+
+await t('견적서 화면에서 저장한 견적이 업무에 이어지고, 번호·금액·유효기간은 저장된 견적에서 읽는다', async () => {
+  const env = mk({ TALK_QUOTE: '/talk/quote/' }), who = { nsUser: { email: 'a@example.com' } };
+  const qpost = async (b) => (await quotesPost({ env, data: who, request: new Request('https://t.invalid/api/quotes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }) })).json();
+  const j = (await send(env, NEW('quote', 'quote', { text: '포스 두 대', equip: [{ name: '포스', qty: 2 }] }))).jobs[0];
+  const q = await qpost({ op: 'save', quote: { to: { name: S.name }, storeId: S.id, date: C.kstDay(Date.now()), valid: C.validFrom(C.kstDay(Date.now())), from: { name: '예시상사' }, staff: { name: '한바다' }, vat: '별도', items: [{ name: '포스', qty: 2, price: 100000 }] } });
+  const link = (o) => send(env, { op: 'quoted', rid: rid(), jobId: j.id, quoteId: q.quote.id, ...o });
+  const a = (await link({ amount: 1, quoteNo: '가짜' })).job;
+  assert.deepEqual([a.quoteId, a.quoteNo, a.quoteAmount, a.quoteValid], [q.quote.id, q.quote.no, 220000, q.quote.valid]); assert.ok(!a.quoteSentAt && !C.isDone(a));
+  assert.equal((await get(env, '?quote=' + j.id)).draft.quoteId, q.quote.id);
+  assert.equal((await link()).job.thread.length, a.thread.length);   // 바뀐 것이 없으면 기록을 늘리지 않는다
+  assert.equal((await link({ quoteId: 'q-none' })).s, 410);
+  assert.notEqual((await send(env, act(j, 'quoted', { quoteId: 'x', amount: 9 }))).s, 200);   // 화면이 금액을 바로 적을 수 없다
+  const sent = (await send(env, act(j, 'sent', { date: C.kstDay(Date.now()), valid: q.quote.valid, amount: '220000' }))).job; assert.ok(sent.quoteSentAt); assert.equal(sent.quoteId, q.quote.id);
+  assert.equal((await send(env, act(j, 'done', { outcome: 'won' }))).job.quoteOutcome, 'won');
+  assert.equal((await link()).s, 409);
+  env.TALK_QUOTE = ''; assert.equal((await link()).s, 403);
 });
 await t('견적 글: "보냈습니다"는 끝난 것이 아니라 보냄으로, 계약했다는 글은 계약함으로 적음', async () => {
   const j = { id: 'x', big: 'quote', sub: 'quote', thread: [] }, now = Date.now(), first = (a, s) => C.reportSteps(j, C.readAi(JSON.stringify(a), [], s), s, now)[0];

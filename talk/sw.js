@@ -12,7 +12,7 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith('/talk/')) return;
   e.respondWith((async () => {
-    const box = await caches.open(SHELL), key = e.request.mode === 'navigate' ? '/talk/' : e.request;
+    const box = await caches.open(SHELL), key = e.request.mode === 'navigate' && u.pathname === '/talk/' ? '/talk/' : e.request;
     try { const r = await fetch(e.request); if (r.ok && !r.redirected) e.waitUntil(box.put(key, r.clone())); return r; } catch (err) { const hit = await box.match(key); if (hit) return hit; throw err; }
   })());
 });

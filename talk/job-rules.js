@@ -183,10 +183,10 @@ export const costOf = (j) => (kindOf(j) === 'supplies' ? j.supplyMode : j.cost) 
 /** 유효기간이 지난 견적인가. 마지막 날까지는 쓸 수 있다 */
 export const quoteOver = (j, now = Date.now()) => kindOf(j) === 'quote' && !isDone(j) && !!j.validUntil && j.validUntil < kstDay(now);
 export const validFrom = (day) => kstDay(Date.parse(day + 'T00:00:00Z') + VALID_DAYS * 864e5);
-/** '1/23까지 · 1,200,000원' (보내기 전이면 빈 글) */
-export const quoteText = (j) => (kindOf(j) === 'quote' && j.quoteSentAt ? [mdLabel(j.quoteSentDate) + ' 보냄', '유효기간 ' + mdLabel(j.validUntil) + '까지', j.quoteAmount && Number(j.quoteAmount).toLocaleString('ko-KR') + '원'].filter(Boolean).join(' · ') : '');
+/** '12/24 보냄 · 유효기간 1/8까지 · 1,200,000원 · 견적서 20261224-01' (아직 없으면 빈 글) */
+export const quoteText = (j) => (kindOf(j) !== 'quote' ? '' : [...(j.quoteSentAt ? [mdLabel(j.quoteSentDate) + ' 보냄', '유효기간 ' + mdLabel(j.validUntil) + '까지'] : []), j.quoteAmount && Number(j.quoteAmount).toLocaleString('ko-KR') + '원', j.quoteNo && '견적서 ' + j.quoteNo].filter(Boolean).join(' · '));
 /** 견적서·제안서 화면에 넘길 내용. 전화번호나 처리 기록은 넣지 않는다 */
-export const quoteDraft = (j) => ({ jobId: j.id, sub: j.sub || 'quote', storeId: j.storeId || '', storeName: j.storeId || !j.unregistered || j.storeName !== '매장 확인 필요' ? j.storeName || '' : '', text: j.notes || '', items: (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map((e) => ({ productId: e.productId || '', name: e.name, qty: qtyNum(e.qty) })) });
+export const quoteDraft = (j) => ({ jobId: j.id, sub: j.sub || 'quote', storeId: j.storeId || '', storeName: j.storeId || !j.unregistered || j.storeName !== '매장 확인 필요' ? j.storeName || '' : '', text: j.notes || '', quoteId: j.quoteId || '', items: (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map((e) => ({ productId: e.productId || '', name: e.name, qty: qtyNum(e.qty) })) });
 export const subName = (j) => { const k = kindOf(j); if (k === 'as') return AS_OUT[j.asOutcome] || ''; const x = BIG[k] && BIG[k].subs[j.sub]; return x ? x[0] : ''; };
 /** Qwen 이 등록해 아직 사람이 확인하지 않은 업무 */
 export const needsCheck = (j) => !!(j && j.aiCheck && !j.checkedAt) && !isDone(j);
@@ -315,7 +315,7 @@ const cleanEquip = (list, ai) => (Array.isArray(list) ? list : []).map((e) => ({
 const cleanTodo = (l) => Object.keys(TODO).filter((t) => Array.isArray(l) && l.includes(t));
 /** 종류마다 다른 칸. 확인하면서 종류를 바꾸면 앞 종류의 칸을 지우고 다시 채운다 */
 const SHAPE = ['big', 'sub', 'type', 'category', 'lineCategory', 'bizNo', 'address', 'asTargets', 'asReceivedAt', 'asDueDate', 'asDueTime', 'asRequest', 'asUrgency', 'supplyMode', 'amount', 'supplyQty', 'supplyUnit', 'supplyEtcName', 'supplyMemo', 'arDueDate', 'cost', 'todo', 'equipment', 'equipTotal', 'sendBy', 'stockStage'];
-const QUOTE_SHAPE = ['quoteSentAt', 'quoteSentDate', 'validUntil', 'quoteAmount', 'quoteOutcome'];
+const QUOTE_SHAPE = ['quoteSentAt', 'quoteSentDate', 'validUntil', 'quoteAmount', 'quoteOutcome', 'quoteId', 'quoteNo', 'quoteValid'];
 
 /** 등록 내용 → 저장할 칸 + { line: 첫 기록에 적을 글, assignee } */
 function shapeOf(p, st, { ts, now, ai, item, first = true }) {
@@ -528,6 +528,11 @@ export function applyAction(job, p, who, now) {
     const was = !!job.quoteSentAt;
     Object.assign(next, { quoteSentAt: new Date(now).toISOString(), quoteSentDate: d, validUntil: v, quoteAmount: won || (was && Number(job.quoteAmount)) || 0 });
     add('진행', (subName(job) || '견적') + (was ? ' 다시 보냄 · ' : ' 보냄 · ') + quoteText(next).replace(' 보냄', '') + (text ? ' · ' + text : ''), { regStep: 'sent' });
+  } else if (p.action === 'quoted' && kind === 'quote') {   // 견적서 화면에서 저장함. 서버가 저장된 견적을 읽어 부른다 (직원 요청은 받지 않음)
+    const was = job.quoteId === p.quoteId, amount = Number(p.amount) || 0;
+    if (was && Number(job.quoteAmount) === amount && job.quoteValid === p.valid) return { job, changed: false };
+    Object.assign(next, { quoteId: str(p.quoteId, 80), quoteNo: str(p.quoteNo, 20), quoteValid: str(p.valid, 10), quoteAmount: amount });
+    add('진행', '견적서 ' + next.quoteNo + (was ? ' 고침' : ' 만듦') + ' · ' + amount.toLocaleString('ko-KR') + '원', { regStep: 'quoted' });
   } else if (p.action === 'assign' && canAssign(job)) {
     if (job.shippedAt && canShip(job) && kind !== 'as') fail('already_shipped', '이미 출고한 장비예요', 409);
     const a = str(p.assignee, 40); if (!a) fail('need_assignee', '담당을 골라 주세요');

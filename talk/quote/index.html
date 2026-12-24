@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1E3A5F">
+<meta name="robots" content="noindex">
+<title>견적서 · 업무 메신저</title>
+<link rel="icon" href="/talk/icon-192.png">
+<link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/quote/quote.css">
+<link rel="stylesheet" href="/quote/base.css">
+<style>
+  :root{--navy:#1E3A5F}
+  body{margin:0;background:#F3F4F6;color:#111827;font-family:"Pretendard Variable",Pretendard,"Apple SD Gothic Neo",sans-serif;font-size:14px;line-height:1.5}
+  header{background:var(--navy);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;gap:14px;align-items:center}
+  header a{color:#fff;min-height:36px;display:inline-flex;align-items:center}header b{font-size:17px}
+  main{padding:10px 12px calc(24px + env(safe-area-inset-bottom));max-width:1500px;margin:0 auto}
+  #jobBox{background:#fff;border:1px solid #D1D5DB;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+  #jobBox .t{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}#jobBox .t b{font-size:16px}#jobBox .t span{color:#4B5563}
+  #jobBox p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}#jobBox small{color:#4B5563}
+  #jobBox .a{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  #jobBox button{min-height:42px;padding:8px 14px;border-radius:8px;border:1px solid #9CA3AF;background:#fff;color:#1F2937;font:inherit;font-weight:700;cursor:pointer}
+  #jobBox button.on{background:#2563EB;border-color:#2563EB;color:#fff}#jobBox button:disabled{opacity:.5;cursor:default}
+  #jobBox .bad{color:#B42318}#jobBox .ask{background:#FFF6DC;border-radius:8px;padding:8px 10px}
+</style>
+</head>
+<body>
+<header><a id="back" href="/talk/">‹ 메신저</a><b>견적서</b></header>
+<main><section id="jobBox" aria-live="polite" hidden></section><div id="quoteRoot"></div></main>
+<script type="module" src="/talk/quote/page.js"></script>
+</body>
+</html>

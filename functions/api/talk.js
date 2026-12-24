@@ -19,6 +19,8 @@ import { runQwen } from '../_shared/qwen.js';
 import { okEndpoint, okKeys } from '../_shared/webpush.js';
 import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
 import { docsOn, seedDocs, turnCount } from '../_shared/talk-docs.js';
+import { ensureQuotes } from '../_shared/quotes.js';
+import { cleanQuote, totals } from '../../quote/core.js';
 import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isDone, isPhotoKey, isRid, jobSort, kindOf, kstDay, openRoots, quoteDraft, readAi, reportSteps, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
 
 const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
@@ -188,10 +190,19 @@ const OPS = {
   },
 
   async act(ctx, me, p, db) {
-    if (p.action === 'installed' || p.action === 'trouble' || p.action === 'ask' || p.action === 'undo') throw new RegError('bad_request', '알 수 없는 처리예요');
+    if (p.action === 'installed' || p.action === 'trouble' || p.action === 'quoted' || p.action === 'ask' || p.action === 'undo') throw new RegError('bad_request', '알 수 없는 처리예요');
     const r = await actOnJob(db, { ...p, ai: false, quiet: false }, me.name, me.email);
     if (!r.dup) ctx.waitUntil(notify(ctx.env, me.mode, { room: r.room, from: me.email, title: r.job.storeName + ' · ' + ROOMS[r.room], body: me.name + ': ' + r.text, tag: 'job-' + r.job.id, url: roomUrl(r.room, r.job.id), must: p.action === 'assign' || p.action === 'check' ? mailOf(me, whoOf(r.job)) : [] }));
     return json({ ok: true, job: r.job, dup: r.dup });
+  },
+
+  /** 견적서 화면에서 저장한 견적을 업무에 잇는다. 번호·금액·유효기간은 화면이 보낸 말이 아니라 저장된 견적에서 읽는다 */
+  async quoted(ctx, me, p, db) {
+    if (!linksOf(ctx.env).quote) throw new RegError('off', '견적서 화면이 아직 이어져 있지 않아요', 403);
+    await ensureQuotes(db);
+    const r = await db.prepare(`SELECT id, no, data FROM quotes WHERE id = ?1 AND removed = 0`).bind(String(p.quoteId || '').slice(0, 80)).first(); if (!r) throw new RegError('deleted', '지워진 견적이에요', 410);
+    const q = cleanQuote(parse(r.data)), x = await actOnJob(db, { action: 'quoted', rid: p.rid, jobId: p.jobId, quoteId: r.id, quoteNo: r.no, valid: q.valid, amount: totals(q).total }, me.name, me.email);
+    return json({ ok: true, job: x.job });
   },
 
   async say(ctx, me, p, db) {
