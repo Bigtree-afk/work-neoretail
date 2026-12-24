@@ -1040,6 +1040,15 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - `/api/jobs` 응답 모양은 두 방식이 같다 → 화면 코드는 저장소를 몰라도 된다.
 - 옮기기·되돌리기·테스트: `scripts/jobs-d1/README.md`, `scripts/jobs-d1/test/README.md`
 
+## 📑 밴 제안서 규칙 (`/proposal/`, 받는 분 화면 `/p/`, 2026-12-24)
+
+- 칸과 다듬기 규칙은 `proposal/model.js`(서버도 함께 쓴다), 그리기는 `proposal/render.js`, PDF·보내기는 `proposal/send.js`, 서버는 `functions/api/proposals.js` 와 `proposal-view.js`. 모양은 견적서와 함께 쓰는 `doc-design/doc.css`.
+- **단가·지원금·기간 같은 숫자, 회사 등록 정보, 예전 고객 조건을 코드에 적지 않는다** (공개 저장소). 자주 쓰는 값은 관리자가 화면에서 양식의 기본값으로 저장한다 (D1 `proposal_defaults`).
+- 받는 분 링크는 만들 때의 내용을 떠 둔 것이다. 원본을 고쳐도 이미 보낸 링크는 바뀌지 않는다. 유효기간 마지막 날까지 열리고, "보낸 링크 닫기" 를 누르면 바로 닫힌다.
+- `/p/` 에는 work 로 가는 길을 두지 않고, `proposal-view` 는 `clean()` 을 거친 제안서 칸만 돌려준다.
+- 종이에 넣는 그림은 `<svg>` 가 아니라 `<img>` 로 넣는다 (PDF 에서 빠진다).
+- 테스트: `node scripts/proposals/test.mjs`
+
 ## 🤖 Qwen(Workers AI) 사용 규칙 (2026-12-22)
 
 - Qwen 은 **반드시** `functions/_shared/qwen.js` 의 `runQwen(env, { feature, messages, maxTokens })` 로 부른다. `env.AI.run()` 직접 호출 금지 — 하루 상한을 건너뛰게 된다.

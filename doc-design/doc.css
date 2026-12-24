@@ -1,0 +1,90 @@
+/* 📄 손님에게 보내는 문서(제안서·견적서)가 함께 쓰는 모양 (2026-12-24)
+ *   쓰는 법은 doc-design/README.md. 클래스는 모두 nd- 로 시작해서 work 화면과 섞이지 않는다.
+ *   PDF·사진은 html2canvas 로 만든다 → grid/flex 는 되지만 color-mix, oklch, filter, clip-path, background-clip:text 는 쓰지 않는다.
+ */
+.nd { --nd-ink:#0A1F3D; --nd-ink2:#24406A; --nd-text:#33445C; --nd-mute:#6B7A90; --nd-line:#DDE3EC; --nd-soft:#EDF1F6;
+  --nd-paper:#FFFFFF; --nd-cream:#F5F2EA; --nd-gold:#B89968; --nd-gold-l:#D9BE8E; --nd-gold-d:#7A5D2C;
+  font-family:'Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif;
+  color:var(--nd-text); font-size:15px; line-height:1.65; word-break:keep-all; overflow-wrap:anywhere; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+.nd, .nd *, .nd *::before, .nd *::after { box-sizing:border-box; }
+:where(.nd) :where(h1,h2,h3,p,dl,dd,dt,ul,ol,figure) { margin:0; padding:0; }
+:where(.nd) :where(ul,ol) { list-style:none; }
+:where(.nd) :where(b,strong) { font-weight:700; color:var(--nd-ink); }
+
+/* ── 종이: A4 (96dpi 794×1123) ── */
+.nd-page { position:relative; width:794px; height:1123px; background:var(--nd-paper); overflow:hidden; display:flex; flex-direction:column; }
+.nd-body { flex:1 1 0; min-height:0; overflow:hidden; padding:44px 64px 0; }
+.nd-run { display:flex; justify-content:space-between; margin:0 64px; padding:40px 0 12px; border-bottom:1px solid var(--nd-line); font-size:12.5px; color:var(--nd-mute); }
+.nd-run b { font-weight:700; }
+.nd-foot { display:flex; justify-content:space-between; margin:0 64px; padding:12px 0 28px; min-height:58px; font-size:12px; color:var(--nd-mute); }
+
+/* ── 표지와 맺음: 남색 바탕, 금색 결제 신호 ── */
+.nd-cover { position:relative; background:var(--nd-ink); color:#fff; overflow:hidden; }
+.nd-page.nd-cover { padding:64px 64px 56px; justify-content:space-between; }
+.nd-wave { position:absolute; right:0; bottom:0; width:580px; height:580px; pointer-events:none; }
+.nd-co { position:relative; font-size:17px; font-weight:700; letter-spacing:-.01em; color:#fff; }
+.nd-cover h1 { position:relative; font-size:66px; line-height:1.16; font-weight:800; letter-spacing:-.035em; color:#fff; white-space:pre-line; }
+.nd-for { position:relative; margin-bottom:20px; font-size:24px; font-weight:600; color:var(--nd-gold-l); letter-spacing:-.02em; }
+.nd-cover .nd-lead { position:relative; max-width:500px; margin-top:28px; font-size:18px; line-height:1.7; color:#D5DDEA; }
+.nd-meta { position:relative; display:flex; gap:44px; }
+.nd-meta dt { font-size:13px; color:#9FB0C8; } .nd-meta dd { margin-top:2px; font-size:16px; font-weight:600; color:#fff; }
+.nd-band { position:relative; flex:none; background:var(--nd-ink); color:#fff; overflow:hidden; padding:38px 64px 32px; }
+.nd-band .nd-wave { width:380px; height:380px; }
+.nd-band h1 { position:relative; margin-top:34px; font-size:44px; line-height:1.18; font-weight:800; letter-spacing:-.035em; color:#fff; }
+.nd-band .nd-for { margin:8px 0 0; font-size:21px; }
+.nd-band .nd-meta { margin-top:24px; }
+.nd-band ~ .nd-body { padding-top:28px; } .nd-band ~ .nd-body .nd-blk { padding-bottom:18px; } .nd-band ~ .nd-body .nd-h { font-size:22px; margin-bottom:12px; padding-top:2px; } .nd-band ~ .nd-body .nd-h i { font-size:29px; }
+.nd-band ~ .nd-body .nd-rows > div, .nd-band ~ .nd-body .nd-list li { padding-top:9px; padding-bottom:9px; } .nd-band ~ .nd-body .nd-list li::before { top:18px; } .nd-band ~ .nd-body .nd-figs > div { padding-top:18px; padding-bottom:18px; }
+
+/* ── 본문 조각 ── */
+.nd-blk { padding-bottom:26px; }
+.nd-h { display:flex; align-items:baseline; gap:12px; margin-bottom:16px; padding-top:6px; font-size:25px; line-height:1.3; font-weight:800; letter-spacing:-.03em; color:var(--nd-ink); }
+.nd-h i { font-style:normal; font-weight:300; font-size:34px; line-height:1; color:var(--nd-gold); letter-spacing:-.04em; }
+.nd-p { font-size:16px; line-height:1.75; white-space:pre-line; }
+.nd-figs { display:flex; background:var(--nd-ink); color:#fff; }
+.nd-figs > div { flex:1 1 0; min-width:0; padding:24px 22px 22px; border-left:1px solid #2A4163; }
+.nd-figs > div:first-child { flex:1.35 1 0; border-left:0; padding-left:26px; }
+.nd-figs dt { font-size:14px; color:#B7C4D8; }
+.nd-figs dd { margin-top:6px; font-size:25px; line-height:1.25; font-weight:700; letter-spacing:-.03em; color:#fff; }
+.nd-figs > div:first-child dd { font-size:40px; line-height:1.1; font-weight:800; color:var(--nd-gold-l); }
+.nd-figs small { display:block; margin-top:8px; font-size:13px; line-height:1.45; color:#B7C4D8; }
+.nd-rows { border-top:2px solid var(--nd-ink); }
+.nd-rows > div { display:flex; gap:20px; padding:12px 2px; border-bottom:1px solid var(--nd-line); }
+.nd-rows dt { flex:none; width:150px; font-weight:700; color:var(--nd-ink); } .nd-rows dd { flex:1; min-width:0; }
+.nd-tb { width:100%; border-collapse:collapse; font-size:15px; }
+.nd-tb th { padding:9px 10px 9px 2px; text-align:left; font-size:13px; font-weight:600; color:var(--nd-mute); border-bottom:2px solid var(--nd-ink); }
+.nd-tb td { padding:11px 10px 11px 2px; border-bottom:1px solid var(--nd-line); vertical-align:top; }
+.nd-tb td:first-child { font-weight:700; color:var(--nd-ink); } .nd-tb .r { text-align:right; padding-right:2px; } .nd-tb .c { white-space:nowrap; } .nd-tb .w { width:150px; }
+.nd-tb td small { display:block; font-size:13.5px; font-weight:400; color:var(--nd-text); }
+.nd-tag { display:inline-block; padding:2px 9px; font-size:12.5px; line-height:1.5; font-weight:700; background:var(--nd-soft); color:var(--nd-ink2); } .nd-tag.g { background:var(--nd-cream); color:var(--nd-gold-d); }
+.nd-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 32px; border-top:1px solid var(--nd-line); }
+.nd-list li { padding:13px 0 13px 20px; border-bottom:1px solid var(--nd-line); position:relative; }
+.nd-list li::before { content:''; position:absolute; left:2px; top:22px; width:8px; height:8px; background:var(--nd-gold); }
+.nd-list span { display:block; font-size:14px; line-height:1.55; }
+.nd-steps { display:flex; }
+.nd-steps li { flex:1 1 0; min-width:0; position:relative; padding:26px 12px 0 0; border-top:2px solid var(--nd-gold); }
+.nd-steps li::before { content:''; position:absolute; left:0; top:-8px; width:14px; height:14px; border-radius:50%; background:var(--nd-ink); border:3px solid #fff; }
+.nd-steps em { display:block; font-style:normal; font-size:13.5px; font-weight:600; color:var(--nd-gold-d); } .nd-steps b { display:block; font-size:15.5px; line-height:1.4; } .nd-steps span { display:block; margin-top:4px; font-size:13.5px; line-height:1.5; }
+.nd-note { background:var(--nd-cream); padding:14px 18px; font-size:14px; line-height:1.65; color:var(--nd-text); }
+.nd-ask { position:relative; flex:none; display:flex; align-items:center; justify-content:space-between; gap:24px; margin:0 64px; padding:20px 26px; background:var(--nd-cream); }
+.nd-ask p { font-size:14.5px; line-height:1.6; } .nd-ask .who { flex:none; text-align:right; } .nd-ask .who b { display:block; font-size:21px; line-height:1.35; letter-spacing:-.02em; white-space:nowrap; } .nd-ask .who span { font-size:14px; }
+.nd-end h2 { position:relative; font-size:44px; line-height:1.25; font-weight:800; letter-spacing:-.035em; color:#fff; }
+.nd-end .nd-p { position:relative; margin-top:28px; max-width:540px; font-size:17px; line-height:1.85; color:#D5DDEA; }
+.nd-end .who { position:relative; padding-top:26px; border-top:1px solid #2F476B; } .nd-end .who b { display:block; color:#fff; font-size:30px; letter-spacing:-.02em; line-height:1.4; } .nd-end .who span { font-size:16px; color:#B7C4D8; }
+
+/* ── 휴대폰에서 바로 읽는 화면: 종이 크기 대신 폭에 맞춰 흐른다 ── */
+.nd-flow { background:var(--nd-paper); font-size:16px; }
+.nd-flow .nd-cover { padding:26px 22px 32px; }
+.nd-flow .nd-cover.top { min-height:min(560px,82vh); display:flex; flex-direction:column; justify-content:space-between; gap:48px; }
+.nd-flow .nd-cover h1 { font-size:42px; } .nd-flow .nd-for { font-size:19px; margin-bottom:12px; } .nd-flow .nd-cover .nd-lead { font-size:16.5px; margin-top:18px; }
+.nd-flow .nd-wave { width:300px; height:300px; }
+.nd-flow .nd-meta { flex-wrap:wrap; gap:14px 30px; }
+.nd-flow .nd-body { overflow:visible; padding:30px 22px 6px; }
+.nd-flow .nd-blk { padding-bottom:30px; }
+.nd-flow .nd-figs { display:block; margin:0 -22px; } .nd-flow .nd-figs > div, .nd-flow .nd-figs > div:first-child { padding:20px 22px; border-left:0; } .nd-flow .nd-figs > div + div { border-top:1px solid #2A4163; }
+.nd-flow .nd-rows dt { width:104px; } .nd-flow .nd-rows > div { gap:14px; }
+.nd-flow .nd-list { grid-template-columns:minmax(0,1fr); }
+.nd-flow .nd-steps { display:block; padding-left:6px; } .nd-flow .nd-steps li { border-top:0; border-left:2px solid var(--nd-gold); padding:0 0 22px 22px; } .nd-flow .nd-steps li:last-child { padding-bottom:4px; } .nd-flow .nd-steps li::before { left:-8px; top:5px; }
+.nd-flow .nd-tb td, .nd-flow .nd-tb th { padding-right:8px; } .nd-flow .nd-tb th { white-space:nowrap; } .nd-flow .nd-tb .w { width:92px; }
+.nd-flow .nd-end .nd-co { margin-bottom:26px; } .nd-flow .nd-end h2 { font-size:30px; } .nd-flow .nd-end .nd-p { font-size:16.5px; margin-top:16px; } .nd-flow .nd-end .who { margin-top:32px; }
+@media (min-width:700px) { .nd-flow .nd-cover, .nd-flow .nd-body { padding-left:max(22px,calc(50% - 330px)); padding-right:max(22px,calc(50% - 330px)); } .nd-flow .nd-figs { margin:0; } }
