@@ -190,8 +190,8 @@ await t('글: 두 번 보내도 하나, 비밀번호는 가리고, 내 글만 �
   assert.equal((await get(env, '?after=0')).msgs.at(-1).kind, 'gone'); assert.equal((await send(env, say({ room: '없는방' }))).s, 400); assert.equal((await send(env, say({ text: ' ' }))).error, 'need_text');
   const j = (await send(env, AS({ text: '비번 qwer1234 로 안 열려요' }))).jobs[0]; assert.ok(!rowOf(env, j.id).data.includes('qwer1234'));
 });
-await t('개선 요청: 장비·설치 다음 방에 글과 이미지로 올라가고, 업무는 만들지 않음', async () => {
-  const env = mk(), rooms = (await get(env)).rooms; assert.deepEqual(rooms.map((r) => r.id), ['all', 'as', 'supplies', 'equip', 'ideas']); assert.equal(rooms.at(-1).name, '메신저 개선 요청');
+await t('개선 요청: 업무 방 다음 방에 글과 이미지로 올라가고, 업무는 만들지 않음', async () => {
+  const env = mk(), rooms = (await get(env)).rooms; assert.deepEqual(rooms.map((r) => r.id), ['all', ...Object.keys(C.BIG), 'ideas']); assert.equal(rooms.at(-1).name, '메신저 개선 요청');
   const key = 'images/2026/12/' + 'a'.repeat(32) + '.jpg', b = say({ room: 'ideas', text: '[개선 요청] 글자가 작아요', photos: [key] }); await send(env, b); assert.equal((await send(env, b)).dup, true);
   const m = (await get(env, '?room=ideas', {}, 'b@example.com')).msgs; assert.deepEqual(m.map((x) => [x.kind, x.text, x.photos, x.jobId]), [['text', '[개선 요청] 글자가 작아요', [key], '']]);
   assert.equal((await get(env, '', {}, 'b@example.com')).rooms.at(-1).unread, 1); assert.equal(count(env), 0);
@@ -219,7 +219,7 @@ await t('장비 출고 → 설치 확인 요청 → 매장이 누르면 언제 �
   const tr = await ok(env, tk, { op: 'trouble', name: '김하늘', role: '점장', text: '프린터가 안 켜져요' }); assert.equal(tr.sent, true); assert.equal(C.isDone(JSON.parse(rowOf(env, j.id).data)), false);
   const rs = await Promise.all(Array.from({ length: 4 }, () => ok(env, tk, { op: 'ok', name: '김하늘', role: '점장', photos: [ph.key, 'https://evil.invalid/x.jpg'] }))); assert.ok(rs.every((r) => r.doneBy === '김하늘 점장'));
   const d = JSON.parse(rowOf(env, j.id).data), last = d.thread.filter((e) => e.regStep === 'installed'); assert.equal(last.length, 1); assert.match(last[0].text, /^\d{4}-\d\d-\d\d \d\d:\d\d 김하늘 점장 님이 설치 확인 완료함$/); assert.deepEqual([d.status, d.completedBy, d.installOkBy, last[0].attachments.length], ['완료', '김하늘 점장', '김하늘 점장', 1]);
-  assert.equal((await get(env, '?room=equip')).msgs.at(-1).author, '김하늘 점장'); assert.ok((await ok(env, tk, { op: 'open' })).doneAt);
+  assert.equal((await get(env, '?room=sale')).msgs.at(-1).author, '김하늘 점장'); assert.ok((await ok(env, tk, { op: 'open' })).doneAt);
 });
 await t('설치 확인 링크: 새로 만들면 앞 링크는 못 쓰고, 기간이 지나거나 틀린 번호·꺼진 메신저는 거절', async () => {
   const env = mk(), j = await shipped(env), one = (await send(env, { op: 'confirm', rid: rid(), jobId: j.id })).url.split('#')[1], two = (await send(env, { op: 'confirm', rid: rid(), jobId: j.id })).url.split('#')[1];
@@ -254,7 +254,7 @@ const NEW = (kind, sub, o) => ({ op: 'create', rid: rid(), kind, sub, store: S, 
 await t('두 단계 분류: 정한 업무와 세부가 모두 있고, work 화면이 아는 구분으로 저장됨', async () => {
   assert.deepEqual(Object.values(C.BIG).map((b) => [b.name, ...Object.values(b.subs).map((x) => x[0])]), [['설치', '신규 상담·계약', '신규 오픈', '포스·프로그램 교체', 'VAN 교체'], ['장비 판매', '추가 구매', '고장과 상관없는 교체 구매'], ['AS'], ['소모품', '포스용지', '단말기용지', '라벨·프라이스텍'],
     ['VAN·가맹', '신규 가맹', '재신고·정보 변경', '이동단말기 개통·해지', '간편결제 신청'], ['종료', '폐업', '계약 해지', '장비 철수'], ['재고조사'], ['매장 지원', '사용 교육', '매출 자료 요청']]);
-  const env = mk(), core = M(() => [], {}), want = { install: ['new', 'equip'], sale: ['supplies', 'equip'], van: ['van', 'all'], close: ['churn', 'all'], support: [null, 'all'] };
+  const env = mk(), core = M(() => [], {}), want = { install: ['new', 'install'], sale: ['supplies', 'sale'], van: ['van', 'van'], close: ['churn', 'close'], support: [null, 'support'] };
   for (const [k, [cat, room]] of Object.entries(want)) for (const sub of Object.keys(C.BIG[k].subs)) {
     const j = (await send(env, NEW(k, sub, { equip: [{ name: '포스', qty: 1 }] }))).jobs[0]; assert.equal(C.kindOf(j), k); assert.equal(C.roomOf(j), room); assert.equal(C.subName(j), C.BIG[k].subs[sub][0]); if (cat) assert.equal(core.classifyJobCategory(j), cat, k + sub);
   }
@@ -339,7 +339,7 @@ await t('매장이 설치 확인한 뒤 work 화면이 옛 내용으로 덮어�
   const ph = await ok(env, tk, {}, { photo: JPG }); await ok(env, tk, { op: 'ok', name: '김하늘', role: '점장', text: '잘 돼요', photos: [ph.key] }); const was = now(), entry = (d) => d.thread.find((e) => e.regStep === 'installed');
   assert.equal(await save([{ ...c.job, memo: '옛 화면', updatedAt: Date.now() + 5000 }]), 200);
   const d = now(); assert.equal(C.isDone(d), true); assert.equal(d.memo, '옛 화면'); assert.deepEqual(entry(d), entry(was)); assert.equal(d.installOkAt, was.installOkAt); assert.equal(entry(d).attachments.length, 1);
-  assert.equal((await get(env, '?room=equip')).msgs.filter((m) => m.author === '김하늘 점장').length, 1);   // 방의 글은 그대로 하나
+  assert.equal((await get(env, '?room=sale')).msgs.filter((m) => m.author === '김하늘 점장').length, 1);   // 방의 글은 그대로 하나
   await save([{ ...d, memo: '그 뒤', updatedAt: Date.now() + 9000 }]); assert.equal(now().thread.length, d.thread.length);
   // 직원이 확인 기록을 일부러 지웠으면 그대로 둔다
   await save([{ ...c.job, updatedAt: Date.now() + 20000 }], { threadTombstones: [{ type: 'thread', threadId: entry(d).threadId, jobId: j.id }] }); assert.equal(entry(now()), undefined);
@@ -410,6 +410,23 @@ await t('AI 보고: 업무가 하나로 뚜렷할 때만 스스로 고르고, �
 });
 await t('Qwen 등록은 다른 사람이 눌러도 글을 쓴 사람이 등록한 것으로 남음', async () => {
   const { env } = AI(work), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, SUP({ ai: true, msgId: m.id }), 'b@example.com'); assert.equal(r.jobs[0].createdBy, '한바다'); assert.equal((await get(env, '?room=supplies')).msgs[0].author, '한바다');
+});
+await t('대화방: 나누기 전 "장비·설치" 방의 글은 설치와 장비 판매로 옮겨지고, 읽은 곳과 알림 끔도 이어짐', async () => {
+  const env = mk(), a = (await send(env, NEW('install', 'open'))).jobs[0], b = (await send(env, NEW('sale', 'add', { equip: [{ name: '포스', qty: 1 }] }))).jobs[0], raw = env.JOBS_DB.raw; await send(env, say({ room: 'sale', text: '옛 방에 쓴 글이에요' }));
+  raw.exec("UPDATE talk_messages SET room = 'equip'; INSERT INTO talk_reads VALUES ('a@example.com', 'equip', 2); INSERT INTO talk_mute VALUES ('a@example.com', 'equip')");
+  const e2 = { ...env, JOBS_DB: { prepare: env.JOBS_DB.prepare, batch: env.JOBS_DB.batch, raw } }, r = await get(e2);   // 서버가 새로 뜬 때
+  assert.deepEqual((await get(e2, '?room=install')).msgs.map((m) => m.jobId), [a.id]); assert.deepEqual((await get(e2, '?room=sale')).msgs.map((m) => m.jobId), [b.id, '']);
+  assert.deepEqual(r.rooms.filter((x) => x.mute).map((x) => x.id), ['install', 'sale']); assert.equal(raw.prepare("SELECT count(*) n FROM talk_messages WHERE room = 'equip'").get().n, 0);
+  assert.deepEqual(raw.prepare('SELECT room, last_id n FROM talk_reads ORDER BY room').all().map((x) => [x.room, x.n]), [['install', 2], ['sale', 2]]);
+});
+await t('알림 없이 올리기는 테스트 메신저에서만', async () => {
+  const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), b64 = (b) => Buffer.from(b).toString('base64url'), old = globalThis.fetch; let n = 0; globalThis.fetch = async () => { n++; return new Response('', { status: 201 }); };
+  try {
+    for (const [docs, want] of [['sample', 0], ['', 1]]) {
+      const env = mk({ TALK_DOCS: docs }); await get(env); env.JOBS_DB.raw.prepare('INSERT INTO talk_push VALUES (?, ?, ?, ?, ?, 1)').run('https://fcm.googleapis.com/x', 'b@example.com', b64(await crypto.subtle.exportKey('raw', k.publicKey)), b64(crypto.getRandomValues(new Uint8Array(16))), 'x');
+      n = 0; await send(env, say({ text: '노을마트 확인 부탁드려요', quiet: true })); await Promise.all(later.splice(0)); assert.equal(n, want); await send(env, say({ text: '노을마트 확인 부탁드려요' })); await Promise.all(later.splice(0)); assert.equal(n, want + 1);
+    }
+  } finally { globalThis.fetch = old; }
 });
 // ── 전자결재 (테스트 메신저) ──
 const docs = async (env, body, email = 'a@example.com') => {

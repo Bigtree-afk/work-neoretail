@@ -28,8 +28,8 @@ export const TODO = { ship: '출고', visit: '방문 설치', remote: '원격', 
 export const COST = { support: '무상 지원', prepaid: '선불', postpaid: '후불' };
 /** 업무 종류. equip 은 분류를 나누기 전에 등록한 장비 출고 (새로 고를 수는 없다) */
 export const KINDS = { ...Object.fromEntries(Object.entries(BIG).map(([k, v]) => [k, v.name])), equip: '장비 출고' };
-/** 대화방. all 과 ideas 는 업무 종류가 정해지지 않은 방 */
-export const ROOMS = { all: '전체', as: 'A/S', supplies: '용지·라벨', equip: '장비·설치', ideas: '메신저 개선 요청' };
+/** 대화방: 큰 업무마다 하나 (2026-12-24 사용자 결정). all 과 ideas 는 업무 종류가 정해지지 않은 방 */
+export const ROOMS = { all: '전체', ...Object.fromEntries(Object.entries(BIG).map(([k, v]) => [k, v.name])), ideas: '메신저 개선 요청' };
 
 /** app/supplies-reg.js 의 품목과 같은 type·단위 */
 export const ITEMS = [
@@ -170,7 +170,7 @@ export function isDone(j) {
 }
 
 /** 그 업무의 글이 쌓이는 방 */
-export const roomOfKind = (k) => ({ as: 'as', supplies: 'supplies', equip: 'equip', install: 'equip', sale: 'equip' })[k] || 'all';
+export const roomOfKind = (k) => (k === 'equip' ? 'sale' : Object.hasOwn(BIG, String(k)) ? k : 'all');
 export const roomOf = (j) => roomOfKind(kindOf(j));
 export const todoOf = (j) => (Array.isArray(j && j.todo) ? j.todo.filter((t) => TODO[t]) : []);
 /** 장비를 내보내는 업무인가 (출고·직배·설치 확인을 쓴다) */

@@ -42,6 +42,10 @@ const TABLES = [
   // 줄이 없으면 "아직 등록 안 됨". 이 기능을 켜기 전의 글은 표시하지 않는다 (marks_from)
   `CREATE TABLE IF NOT EXISTS talk_marks (msg_id INTEGER PRIMARY KEY, state TEXT NOT NULL, job_id TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL, at INTEGER NOT NULL)`,
   `INSERT INTO talk_state (k, v) VALUES ('marks_from', CAST(strftime('%s', 'now') AS INTEGER) * 1000) ON CONFLICT(k) DO NOTHING`,
+  // 방을 큰 업무마다 나누기 전의 "장비·설치" 방 → 설치 / 장비 판매. 옮긴 뒤에는 할 일이 없다
+  ...['install', 'sale'].flatMap((r) => ['talk_reads (email, room, last_id) SELECT email, ?, last_id FROM talk_reads', 'talk_mute (email, room) SELECT email, ? FROM talk_mute'].map((s) => `INSERT OR IGNORE INTO ${s.replace('?', `'${r}'`)} WHERE room = 'equip'`)),
+  `UPDATE talk_messages SET room = CASE WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.id = talk_messages.job_id AND (json_extract(j.data, '$.big') = 'install' OR json_extract(j.data, '$.lineCategory') = 'open_store')) THEN 'install' ELSE 'sale' END WHERE room = 'equip'`,
+  `DELETE FROM talk_reads WHERE room = 'equip'`, `DELETE FROM talk_mute WHERE room = 'equip'`,
 ];
 const ready = new WeakSet();
 export async function ensure(db) {
@@ -85,6 +89,7 @@ export async function vapidOf(db) {
  * @param o { room, from(email), title, body, tag, url, must:[email], only:[email] }  only: 있으면 이 사람들에게만.  must: 그 방 알림을 꺼도 받는 사람(담당이 된 직원 등)
  */
 export async function notify(env, mode, o, fetcher) {
+  if (mode === 'quiet') return 0;   // 테스트 메신저에 알림 없이 올리는 샘플 글
   const db = env.JOBS_DB, wl = await loadWhitelist(env);
   const [subs, mute] = await db.batch([
     db.prepare(`SELECT endpoint, email, p256dh, auth FROM talk_push WHERE email <> ?1`).bind(o.from || ''),

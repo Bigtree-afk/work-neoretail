@@ -2,7 +2,7 @@
  * 💬 업무 메신저 (2026-12-23) — 대화방, 알림, 설치, 로그인
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
-import { ROOMS, stageOf, sureStore, titleOf, worthReading } from './job-rules.js';
+import { BIG, ROOMS, stageOf, sureStore, titleOf, worthReading } from './job-rules.js';
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 import { choices, linkTo, picking, readMsg, reading, why } from './read.js';
@@ -125,7 +125,7 @@ function seen() {
 
 const D = () => (draft[room] = draft[room] || { text: '', photos: [] });
 function drawDraft() { if (room) $('sayPics').innerHTML = photoBox(D().photos, 'say'); }
-const kindFor = (r) => (r === 'as' || r === 'supplies' ? r : '');
+const kindFor = (r) => (Object.hasOwn(BIG, r) ? r : '');
 function send() {
   const d = D(), text = $('box').value.trim(), photos = photoKeys(d.photos); if (!room || (!text && !photos.length) || d.photos.some((p) => p.busy)) return;
   const m = { rid: rid(), room, kind: 'text', author: S.me.name, mine: true, text, photos, at: Date.now(), state: 'send' };

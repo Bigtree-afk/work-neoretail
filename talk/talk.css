@@ -43,7 +43,7 @@ header h1{flex:1}
 em{font-style:normal;background:var(--red);color:#fff;border-radius:10px;font-size:12px;font-weight:700;min-width:20px;padding:1px 6px;display:inline-block;text-align:center}
 #tabs em{position:absolute;top:5px;left:calc(50% + 14px)}
 .dot{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-weight:700;color:#fff;background:var(--navy);flex:none}
-.k-as{background:#B4432E}.k-supplies{background:#8A5A12}.k-equip{background:#2B6E62}.k-ideas{background:#5B4B8A}
+.k-as{background:#B4432E}.k-supplies{background:#8A5A12}.k-install{background:#2B6E62}.k-sale{background:#1F5F8B}.k-van{background:#7A3E8E}.k-close{background:#5A5F66}.k-stock{background:#4F6B1E}.k-support{background:#A03A6B}.k-ideas{background:#5B4B8A}
 .rsub{display:flex;align-items:center;width:100%;min-height:44px;padding:8px 16px 8px 70px;text-align:left;font-weight:600;color:var(--blue);border-bottom:1px solid #EEF1F5}.rsub::before{content:'';width:9px;height:9px;margin:-5px 9px 0 0;border:solid var(--ctl);border-width:0 0 2px 2px}
 #hint{display:flex;gap:8px;align-items:center;background:#FFF6DC;padding:10px 8px 10px 16px;font-size:14px}#hint span{flex:1}
 

@@ -142,6 +142,7 @@ export async function onRequestPost(ctx) {
   const p = parse(raw), f = p && Object.hasOwn(OPS, p.op) && OPS[p.op];
   if (!f || (['create', 'act', 'say'].includes(p.op) && !isRid(p.rid))) return json({ error: 'bad_request', message: '요청을 읽지 못했어요' }, 400);
   if (typeof p.text === 'string') p.text = maskSecrets(p.text);
+  if (p.quiet && docsOn(env)) me.mode = 'quiet';   // 테스트 메신저에서만: 직원 알림 없이 저장
   try { return await f(ctx, me, p, env.JOBS_DB); } catch (e) { return failed(e); }
 }
 
@@ -171,7 +172,7 @@ const OPS = {
     ]);
     const saved = (res[n * 2].results || []).map((x) => parse(x.data)).filter(Boolean), fresh = res.slice(0, n).some((r) => (r.results || []).length);
     if (!saved.length) throw new RegError('deleted', '이미 삭제된 업무예요', 410);
-    if (fresh && !(p.ai && p.quiet)) {
+    if (fresh) {
       const j = saved[0], room = roomFor(j);
       ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (p.ai ? '확인 요청 · ' : '') + (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: (p.ai ? 'Qwen이 ' + by.name + ' 님 글을 읽고 등록했어요. 매장과 품목, 수량을 확인해 주세요. ' : me.name + ': ') + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
     }
