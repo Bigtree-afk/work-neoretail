@@ -187,6 +187,12 @@ await t('글: 두 번 보내도 하나, 비밀번호는 가리고, 내 글만 �
   assert.equal((await get(env, '?after=0')).msgs.at(-1).kind, 'gone'); assert.equal((await send(env, say({ room: '없는방' }))).s, 400); assert.equal((await send(env, say({ text: ' ' }))).error, 'need_text');
   const j = (await send(env, AS({ text: '비번 qwer1234 로 안 열려요' }))).jobs[0]; assert.ok(!rowOf(env, j.id).data.includes('qwer1234'));
 });
+await t('개선 요청: 장비·설치 다음 방에 글과 이미지로 올라가고, 업무는 만들지 않음', async () => {
+  const env = mk(), rooms = (await get(env)).rooms; assert.deepEqual(rooms.map((r) => r.id), ['all', 'as', 'supplies', 'equip', 'ideas']); assert.equal(rooms.at(-1).name, '메신저 개선 요청');
+  const key = 'images/2026/12/' + 'a'.repeat(32) + '.jpg', b = say({ room: 'ideas', text: '[개선 요청] 글자가 작아요', photos: [key] }); await send(env, b); assert.equal((await send(env, b)).dup, true);
+  const m = (await get(env, '?room=ideas', {}, 'b@example.com')).msgs; assert.deepEqual(m.map((x) => [x.kind, x.text, x.photos, x.jobId]), [['text', '[개선 요청] 글자가 작아요', [key], '']]);
+  assert.equal((await get(env, '', {}, 'b@example.com')).rooms.at(-1).unread, 1); assert.equal(count(env), 0);
+});
 await t('기존 work 화면에서 등록한 업무도 방에 한 줄만 보임 (켜기 전 것은 안 옴)', async () => {
   const env = mk(), old = { id: 'O1', type: 'AS 처리', storeName: '노을마트', status: '접수', createdAt: 1, thread: [{ threadId: 'a', parentId: null, status: '요청접수', text: '예전' }] };
   await d1JobsPost(env, { jobs: [old] }); await get(env); assert.equal((await get(env, '?after=0')).msgs, undefined);

@@ -5,6 +5,7 @@
 import { ROOMS } from './job-rules.js';
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs } from './base.js';
 import { cache, calm, closeJob, copy, drawAll, drawFind, drawNew, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
+import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
 const wide = matchMedia('(min-width:900px)'), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let rooms = [], last = 0, room = '', msgs = {}, vapid = '', draft = {}, busyRoom = '', touched = Date.now();
@@ -37,7 +38,7 @@ hooks.changed = () => { if (room) drawMsgs(true); };
 
 // ── 방 목록 ────────────────────────────────────────────────────────────
 function drawRooms() {
-  $('roomList').innerHTML = rooms.map((r) => `<button type="button" class="rm" data-room="${r.id}" aria-current="${r.id === room}"><span class="dot k-${r.id}" aria-hidden="true">${esc(r.name.slice(0, 1))}</span><span class="t"><b>${esc(r.name)}${r.mute ? ' <small>알림 꺼짐</small>' : ''}</b><small>${r.last ? esc(cut((r.last.author ? r.last.author + ': ' : '') + (r.last.text || '사진'), 46)) : '아직 글이 없어요'}</small></span><span class="n">${r.last ? `<small>${when(r.last.at)}</small>` : ''}${r.unread ? `<em aria-label="안 읽은 글 ${r.unread}개">${r.unread > 99 ? '99+' : r.unread}</em>` : ''}</span></button>`).join('');
+  $('roomList').innerHTML = rooms.map((r) => `<button type="button" class="rm" data-room="${r.id}" aria-current="${r.id === room}"><span class="dot k-${r.id}" aria-hidden="true">${esc(r.name.slice(0, 1))}</span><span class="t"><b>${esc(r.name)}${r.mute ? ' <small>알림 꺼짐</small>' : ''}</b><small>${r.last ? esc(cut((r.last.author ? r.last.author + ': ' : '') + (r.last.text || '사진'), 46)) : '아직 글이 없어요'}</small></span><span class="n">${r.last ? `<small>${when(r.last.at)}</small>` : ''}${r.unread ? `<em aria-label="안 읽은 글 ${r.unread}개">${r.unread > 99 ? '99+' : r.unread}</em>` : ''}</span></button>${r.id === IDEA_ROOM ? '<button type="button" class="rsub" data-idea>개선 요청 작성</button>' : ''}`).join('');
   const n = rooms.reduce((a, r) => a + (r.mute ? 0 : r.unread), 0);
   document.title = (n ? '(' + n + ') ' : '') + '업무 메신저';
   $('tabDot').hidden = !n; $('tabDot').textContent = n > 99 ? '99+' : n;
@@ -47,7 +48,7 @@ function drawRooms() {
 // ── 대화방 ─────────────────────────────────────────────────────────────
 async function show(id) {
   if (room !== id) { room = id; $('box').value = draft[id] ? draft[id].text : ''; }
-  view('room'); $('roomName').textContent = ROOMS[id]; $('say').hidden = false; drawRooms(); drawDraft();
+  view('room'); $('roomName').textContent = ROOMS[id]; $('say').hidden = false; $('sayNew').textContent = id === IDEA_ROOM ? '개선 요청 작성' : '업무 등록'; drawRooms(); drawDraft();
   if (!msgs[id]) await older(true); else { drawMsgs(); bottom(); }
   seen();
 }
@@ -71,7 +72,7 @@ function drawMsgs(keep) {
   const el = $('msgs'), end = keep && atEnd(), top = el.scrollTop; let day = '', prev = null;
   el.innerHTML = (b.err ? `<div class="err">${esc(b.err)} <button type="button" class="link" data-m="retry">다시 받기</button></div>` : '')
     + (b.more && b.list.length ? '<button type="button" class="link more" data-m="older">지난 글 더 보기</button>' : '')
-    + (!b.list.length && !b.err ? '<div class="none">아직 글이 없어요. 아래에서 업무를 등록하거나 글을 적어 보세요.</div>' : '')
+    + (!b.list.length && !b.err ? '<div class="none">아직 글이 없어요. ' + (room === IDEA_ROOM ? '아래의 개선 요청 작성을 눌러 메신저에서 불편한 점을 알려 주세요.' : '아래에서 업무를 등록하거나 글을 적어 보세요.') + '</div>' : '')
     + b.list.map((m) => {
       const d = dayOf(m.at), head = d !== day ? `<div class="day">${esc(d)}</div>` : '', who = head || !prev || prev.author !== m.author || m.at - prev.at > 300e3; day = d; prev = m;
       return head + msgHtml(m, who);
@@ -84,7 +85,7 @@ function msgHtml(m, who) {
   if (m.kind === 'job') body = `<button type="button" class="bub jobb" data-open="${esc(m.jobId)}"><span class="top"><b>${esc((j && j.storeName) || '업무')}</b>${j ? tags(j) : ''}</span><span class="tx">${esc(cut(m.text, 300))}</span><span class="in">열어서 이어 적기</span></button>${pic}`;
   else if (m.kind === 'step') body = `<button type="button" class="bub step" data-open="${esc(m.jobId)}"><small>${esc((j && j.storeName) || '업무')}</small><span class="tx">${esc(cut(m.text, 300))}</span></button>${pic}`;
   else body = (m.text ? `<div class="bub">${link(m.text)}</div>` : '') + pic + (m.state === 'fail' ? `<div class="err">${esc(m.err)} <button type="button" class="link" data-m="again" data-rid="${m.rid}">다시 보내기</button><button type="button" class="link" data-m="drop" data-rid="${m.rid}">지우기</button></div>` : '')
-    + (m.id && m.text ? `<span class="tools"><button type="button" class="link" data-m="make" data-id="${m.id}">업무로 만들기</button>${m.mine ? `<button type="button" class="link" data-m="del" data-id="${m.id}">지우기</button>` : ''}</span>` : '');
+    + (m.id && m.text && (m.mine || m.room !== IDEA_ROOM) ? `<span class="tools">${m.room === IDEA_ROOM ? '' : `<button type="button" class="link" data-m="make" data-id="${m.id}">업무로 만들기</button>`}${m.mine ? `<button type="button" class="link" data-m="del" data-id="${m.id}">지우기</button>` : ''}</span>` : '');
   return `<div class="msg${m.mine ? ' me' : ''}">${who && !m.mine ? `<b class="au">${esc(m.author || 'work')}</b>` : ''}<div class="ln">${body}${tm}</div></div>`;
 }
 const link = (t) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
@@ -201,6 +202,7 @@ document.addEventListener('click', async (e) => {
   if (b.id === 'jobX') { $('job').close(); return; }
   if (b.id === 'viewX') { $('viewer').close(); return; }
   if (b.id === 'sayGo') { send(); return; }
+  if (b.id === 'sayNew' && room === IDEA_ROOM) { openIdea(); return; }
   if (b.id === 'sayNew') { startNew({ kind: ROOMS[room] && room !== 'all' ? room : '', text: $('box').value.trim(), photos: D().photos }); draft[room] = { text: '', photos: [] }; $('box').value = ''; grow(); drawDraft(); return; }
   if (m) {
     const l = msgs[room], x = l && l.list.find((q) => (b.dataset.rid ? q.rid === b.dataset.rid : String(q.id) === b.dataset.id));
@@ -220,15 +222,16 @@ const grow = () => { const t = $('box'); t.style.height = 'auto'; t.style.height
 $('box').addEventListener('input', () => { D().text = $('box').value; grow(); });
 $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isPhone) { e.preventDefault(); send(); } });
 $('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
-for (const d of ['job', 'viewer']) $(d).addEventListener('click', (e) => { if (e.target === $(d)) $(d).close(); });
+for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d)) $(d).close(); });
 $('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
 $('sayPic').innerHTML = photoBtn('say');
+setupIdea(() => { go('room-' + IDEA_ROOM); sync().then(() => { if (room === IDEA_ROOM) bottom(); }).catch(() => {}); });
 
 // ── 로그인 ─────────────────────────────────────────────────────────────
 function gate(msg) { $('app').hidden = !!msg; $('gate').hidden = !msg; $('gateMsg').textContent = msg || ''; if (!msg) { $('gbtn').innerHTML = ''; $('pairBox').hidden = true; } }
 let gsi = null;
 async function showLogin(msg) {
-  S.me = null; clearTimeout(timer); forget(); closeJob();
+  S.me = null; clearTimeout(timer); forget(); closeJob(); closeIdea();
   if (/ Line\/|KAKAOTALK/i.test(navigator.userAgent)) {   // LINE·카톡 안에서는 구글 로그인과 설치가 막힌다
     const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1');
     const kakao = /KAKAOTALK/i.test(navigator.userAgent);

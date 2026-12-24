@@ -53,6 +53,11 @@
 </div>
 
 <dialog id="job" aria-label="업무"><button type="button" class="x" id="jobX" aria-label="닫기">×</button><div id="sheet"></div></dialog>
+<dialog id="idea" aria-labelledby="ideaH"><button type="button" class="x" id="ideaX" aria-label="닫기">×</button><h2 id="ideaH">메신저 개선 요청</h2>
+  <div class="f"><label for="ideaText">무엇을 바꾸면 좋을까요?</label><textarea id="ideaText" rows="5" maxlength="1900" placeholder="예: 장비 출고에서 매장 전화번호가 바로 보이면 좋겠어요"></textarea>
+    <div class="warn" id="ideaPw" hidden>비밀번호가 들어 있는 것 같아요. 저장할 때 가려져요.</div></div>
+  <div class="f"><span class="lb">이미지 (선택)</span><div class="acts" id="ideaAdd"></div><div id="ideaPics"></div><small id="ideaTip"></small></div>
+  <div class="err" id="ideaErr" role="alert" hidden></div><button type="button" class="go" id="ideaGo">개선 요청 올리기</button></dialog>
 <dialog id="viewer" aria-label="사진"><button type="button" class="x" id="viewX" aria-label="닫기">×</button><img id="viewImg" alt="올린 사진"></dialog>
 <noscript>이 화면은 자바스크립트를 켜야 쓸 수 있어요.</noscript>
 <script type="module" src="/talk/app.js"></script>

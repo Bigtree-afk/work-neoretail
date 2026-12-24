@@ -8,8 +8,8 @@
  */
 
 export const KINDS = { as: 'A/S', supplies: '용지·라벨', equip: '장비 출고' };
-/** 대화방. 업무 종류와 이름이 같은 방에 그 업무의 글이 쌓인다 */
-export const ROOMS = { all: '전체', as: 'A/S', supplies: '용지·라벨', equip: '장비·설치' };
+/** 대화방. 업무 종류와 이름이 같은 방에 그 업무의 글이 쌓인다. all 과 ideas 는 업무가 없는 방 */
+export const ROOMS = { all: '전체', as: 'A/S', supplies: '용지·라벨', equip: '장비·설치', ideas: '메신저 개선 요청' };
 
 /** app/supplies-reg.js 의 품목과 같은 type·단위 */
 export const ITEMS = [

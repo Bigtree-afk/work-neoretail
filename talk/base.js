@@ -100,24 +100,24 @@ export function picker(host, ph, onPick) {
 }
 
 // ── 사진 ───────────────────────────────────────────────────────────────
-/** 긴 변 1600px JPEG 로 줄인다 (위치 정보 같은 부가 정보도 이때 빠진다) */
-export async function shrink(file) {
+/** 긴 변 1600px(side) JPEG 로 줄인다 (위치 정보 같은 부가 정보도 이때 빠진다) */
+export async function shrink(file, side = 1600) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image(); img.src = url; await img.decode();
-    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
     c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82)); if (!b) throw 0; return b;
   } finally { URL.revokeObjectURL(url); }
 }
 /** 고른 사진을 바로 올리고 목록(list)에 넣는다. draw 는 바뀔 때마다 부른다 */
-export async function addPhotos(files, list, draw, url = '/api/talk/photo') {
+export async function addPhotos(files, list, draw, url = '/api/talk/photo', side) {
   const jobs = [...files].slice(0, 10 - list.length).map((f) => { const it = { busy: true, name: f.name }; list.push(it); return [f, it]; });
   draw();
   for (const [f, it] of jobs) {
     try {
-      const b = await shrink(f); it.src = URL.createObjectURL(b);
+      const b = await shrink(f, side); it.src = URL.createObjectURL(b);
       const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'image/jpeg' }, body: b }), j = await res.json().catch(() => ({}));
       if (!res.ok || !j.key) throw new Error(j.message || '');
       it.key = j.key;
