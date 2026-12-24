@@ -16,7 +16,7 @@ export async function mountView(el, api) {
     ${doc.month ? `<div class="mon"><span>매달 내는 사용료<br><small>합계와 따로, 부가세 포함</small></span><b>${won(doc.month.total)}원</b></div>` : ''}
     <small>${dayText(doc.valid)}까지 유효한 견적이에요.</small>
     <ul>${doc.items.map((x, i) => `${part(i)}<li class="${x.photo ? '' : 'np'}">${x.photo ? `<span class="pic" data-i="${i}"></span>` : ''}<div><b>${esc(x.name)}</b>${x.spec ? `<small>${esc(x.spec)}</small>` : ''}
-      <div class="p"><span>${x.price ? won(x.price) + '원' : '무상'} × ${won(x.qty)}</span><strong>${won(x.price * x.qty)}원</strong></div></div></li>`).join('')}</ul>
+      <div class="p">${x.inc ? `<span>${won(x.qty)}개, 세트에 포함</span>` : `<span>${x.price ? won(x.price) + '원' : '무상'} × ${won(x.qty)}</span><strong>${won(x.price * x.qty)}원</strong>`}</div></div></li>`).join('')}</ul>
     <dl class="tot"><div><dt>공급가액</dt><dd>${won(doc.supply)}원</dd></div><div><dt>부가세 (10%)</dt><dd>${won(doc.vat)}원</dd></div><div><dt>합계</dt><dd>${won(doc.total)}원</dd></div></dl>
     ${doc.memo ? `<h2>비고</h2><p class="memo">${esc(doc.memo)}</p>` : ''}
     <h2>공급자</h2><dl class="from">${row('상호', f.name)}${row('대표', f.ceo)}${row('사업자번호', f.biz)}${row('주소', f.address)}${row('전화', f.phone)}${row('입금 계좌', f.account)}${row('담당', [doc.staff.name, doc.staff.phone].filter(Boolean).join(' '))}</dl>

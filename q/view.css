@@ -13,7 +13,7 @@
 .qv li.np{grid-template-columns:minmax(0,1fr)}
 .qv li .pic{width:84px;height:84px;display:flex;align-items:center;justify-content:center}
 .qv li img{max-width:100%;max-height:100%;object-fit:contain}
-.qv li b{display:block;font-size:17px;line-height:1.35}
+.qv li div>small{display:block;white-space:pre-line}.qv li b{display:block;font-size:17px;line-height:1.35}
 .qv li .p{display:flex;justify-content:space-between;gap:12px;margin-top:5px;font-variant-numeric:tabular-nums}.qv li .p strong{white-space:nowrap}
 .qv dl{margin:16px 0}.qv dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}.qv dd{text-align:right;font-variant-numeric:tabular-nums}
 .qv dl.tot div:last-child{font-weight:700;font-size:18px;border-top:1px solid var(--line);margin-top:6px;padding-top:10px}.qv dl.tot div:last-child dt{color:inherit;font-size:inherit}

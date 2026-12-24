@@ -3,13 +3,15 @@
  *
  * 견적 하나의 모양 (직원만 봄)
  *   { id, no, to:{name, person}, storeId, date, valid, from:{…공급자}, staff:{name, phone}, vat:'별도'|'포함',
- *     job:{id, text}, items:[{ ref, name, spec, qty, price, free, photo, kind, used, month }], memo, priceOk }
+ *     job:{id, text}, items:[{ ref, name, spec, qty, price, free, photo, kind, used, month, inc }], memo, priceOk }
  *     job   = 이 견적을 부탁한 메신저 업무의 번호와 요청 글 (직원만 봄)
  *     ref   = 고른 장비·상품의 id (직접 적은 줄은 빈 값)
  *     price = 고객에게 보일 판매 단가. 아직 모르면 null. 0 은 free(무상으로 주기로 함)일 때만 내보낸다
  *     qty   = 0 이면 견적서에서 빠진다 (구성표에 깔아 둔 줄). 고객에게 나가는 것은 모두 live() 를 거친다
  *     kind  = 구성표의 줄 이름이나 직원이 말한 말, used = 중고. 둘 다 직원 화면에서 고를 때 쓴다
  *     month = 매달 내는 돈(프로그램 사용료). 견적 합계에 넣지 않고 따로 적는다 (예전 견적서와 같은 방식)
+ *     spec  = 규격. 포스와 PC는 예전 견적서처럼 사양을 여러 줄로 적는다
+ *     inc   = 값이 다른 줄(포스 세트)에 들어 있는 장비. 0원이고 '세트에 포함'으로 보인다
  *     priceOk = 가격을 확인한 표시. 그 뒤에 품목, 수량, 가격이 바뀌면 다시 확인해야 한다
  *     photo = 사진을 쓸 상품의 id. 사진 파일 이름과 출처는 서버가 상품 목록에서 찾는다
  *
@@ -50,9 +52,9 @@ export function cleanQuote(q) {
     date, valid, from: cleanFrom(q.from), staff: { name: cut(q.staff && q.staff.name, 40), phone: cut(q.staff && q.staff.phone, 40) },
     vat: VATS.includes(q.vat) ? q.vat : VATS[0], job: { id: cut(q.job && q.job.id, 80), text: lines(q.job && q.job.text, 2000) },
     items: (Array.isArray(q.items) ? q.items : []).slice(0, MAX_ITEMS).map((x) => ({
-      ref: cut(x && x.ref, 80), name: cut(x && x.name, 120), spec: cut(x && x.spec, 160), qty: num(x && x.qty, 9999),
+      ref: cut(x && x.ref, 80), name: cut(x && x.name, 120), spec: lines(x && x.spec, 800), qty: num(x && x.qty, 9999),
       price: x && x.free ? 0 : x == null || x.price == null || x.price === '' ? null : num(x.price, 999999999), free: !!(x && x.free), photo: cut(x && x.photo, 80) || null,
-      kind: cut(x && x.kind, 60), used: !!(x && x.used), ...(x && x.month ? { month: true } : {}),
+      kind: cut(x && x.kind, 60), used: !!(x && x.used), ...(x && x.month ? { month: true } : {}), ...(x && x.inc && !Number(x.price) ? { inc: true, price: 0 } : {}),
     })),
     memo: lines(q.memo, 1000), priceOk: cut(q.priceOk, 20),
   };
@@ -61,16 +63,19 @@ export function cleanQuote(q) {
 /** 견적서에 들어가는 줄 */
 export const live = (q) => q.items.filter((x) => x.qty > 0);
 /** 견적서의 부분. 예전부터 쓰던 견적서와 같은 차례로 소계를 낸다. 계산대와 저울은 따로 견적하거나 업체에 직접 결제하는 매장이 있어 나눠 둔다 */
-export const PARTS = ['컴퓨터', '포스와 매장 장비', '계산대', '저울', '매달 내는 사용료'];
-export const partOf = (x) => { const s = x.kind || x.name; return x.month ? 4 : /저울/.test(s) ? 3 : /다이|돈통|계산대/.test(s) && !/셀프|모니터/.test(s) ? 2 : /서버|사무실|노트북|윈도우|컴퓨터|그래픽|데스크탑|(?:^|\s)PC/i.test(s) && !/프로그램|포스/.test(s) ? 0 : 1; };
+export const PARTS = ['계산대 포스 세트', '컴퓨터', '매장 장비와 설치', '포스 다이와 돈통', '저울', '매달 내는 사용료'];
+export function partOf(x) {
+  const s = x.kind || x.name, set = /다이|돈통/.test(s) || /프로그램|라이선스/.test(s) ? false : /포스(?!\s*용지)|키오스크|셀프\s*계산대|클라이언트|듀얼\s*모니터|영수증\s*프린터|스캐너|금전등록기/.test(s);
+  return x.month ? 5 : /저울/.test(s) ? 4 : set ? 0 : /다이|돈통|계산대/.test(s) && !/모니터/.test(s) ? 3 : /서버|사무실|노트북|윈도우|컴퓨터|그래픽|데스크탑|(?:^|\s)PC/i.test(s) && !/프로그램/.test(s) ? 1 : 2;
+}
 /** 고객에게 보이는 차례대로 놓은 줄. 사진 번호도 이 차례를 따른다 */
 export const ordered = (q) => PARTS.flatMap((_, i) => live(q).filter((x) => partOf(x) === i));
 /** 프리셋이 까는 장비별 대략 가격. 진짜 값은 D1 quote_settings 에만 둔다 (저장소가 공개라서) */
-export const cleanGuide = (l) => (Array.isArray(l) ? l : []).slice(0, 120).map((g) => ({ kind: cut(g && g.kind, 60), name: cut(g && g.name, 120), spec: cut(g && g.spec, 160), model: cut(g && g.model, 60), price: g && num(g.price, 999999999) > 0 ? num(g.price, 999999999) : null, at: cut(g && g.at, 40) })).filter((g) => g.kind && (g.name || g.price != null));
-export const noPrice = (x) => x.price == null || (!x.price && !x.free);
+export const cleanGuide = (l) => (Array.isArray(l) ? l : []).slice(0, 120).map((g) => ({ kind: cut(g && g.kind, 60), name: cut(g && g.name, 120), spec: lines(g && g.spec, 800), model: cut(g && g.model, 60), price: g && num(g.price, 999999999) > 0 ? num(g.price, 999999999) : null, at: cut(g && g.at, 40) })).filter((g) => g.kind && (g.name || g.price != null));
+export const noPrice = (x) => !x.inc && (x.price == null || (!x.price && !x.free));
 const label = (l) => l.slice(0, 3).map((x) => x.name || x.kind || '이름 없는 줄').join(', ') + (l.length > 3 ? ` 외 ${l.length - 3}개` : '');
 /** 지금 품목과 가격의 지문 */
-export function priceKey(q) { let h = 5381; for (const ch of JSON.stringify([q.vat, live(q).map((x) => [x.name, x.qty, x.price, x.free, x.used, ...(x.month ? [1] : [])])])) h = (h * 33 + ch.codePointAt(0)) >>> 0; return h.toString(36); }
+export function priceKey(q) { let h = 5381; for (const ch of JSON.stringify([q.vat, live(q).map((x) => [x.name, x.qty, x.price, x.free, x.used, ...(x.month ? [1] : []), ...(x.inc ? [2] : [])])])) h = (h * 33 + ch.codePointAt(0)) >>> 0; return h.toString(36); }
 
 /** 고객에게 주기 전에 채워야 할 것. 없으면 빈 배열 */
 export function missing(q) {
@@ -118,7 +123,7 @@ export function publicDoc(q, photoOk) {
   return {
     no: q.no, to: { name: q.to.name, person: q.to.person }, date: q.date, valid: q.valid, vat: q.vat,
     from: cleanFrom(q.from), staff: { name: q.staff.name, phone: q.staff.phone },
-    items: on.map((x) => ({ name: x.name + (x.used && !/중고/.test(x.name) ? ' (중고)' : ''), spec: x.spec, qty: x.qty, price: x.price, photo: !!(x.photo && photoOk(x.photo)) })),
+    items: on.map((x) => ({ name: x.name + (x.used && !/중고/.test(x.name) ? ' (중고)' : ''), spec: x.spec, qty: x.qty, price: x.price, ...(x.inc ? { inc: true } : {}), photo: !!(x.photo && photoOk(x.photo)) })),
     ...(parts.length > 1 || on.some((x) => x.month) ? { parts } : {}), ...totals(q), memo: q.memo,
   };
 }
