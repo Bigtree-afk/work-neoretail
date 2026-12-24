@@ -42,9 +42,9 @@ export async function itemList(env) {
   return [
     ...(Array.isArray(cat.items) ? cat.items : []).filter((x) => x && x.id && x.name)
       .map((x) => ({ ref: String(x.id), name: String(x.name), spec: '', category: String(x.category || ''), price: price(x.salePrice), photo: null })),
-    ...(await productRows(env.JOBS_DB)).filter((d) => !d.hidden && d.name).map((d) => {
+    ...(await productRows(env.JOBS_DB)).filter((d) => d.name && !d.hidden && d.use !== '안 씀').map((d) => {
       const p = photoOf(d);
-      return { ref: d.id, name: d.name, spec: d.spec || '', category: d.category || '', maker: d.maker || '', model: d.model || '', price: price(d.salePrice), photo: p && { url: '/api/product-image?key=' + encodeURIComponent(p.key), kind: p.kind, out: p.out } };
+      return { ref: d.id, name: d.name, spec: d.spec || '', category: d.category || '', maker: d.maker || '', model: d.model || '', price: price(d.sale), photo: p && { url: '/api/product-image?key=' + encodeURIComponent(p.key), kind: p.kind, out: p.out } };
     }),
   ];
 }

@@ -13,7 +13,7 @@
  */
 export const VATS = ['별도', '포함'];
 export const MAX_ITEMS = 60, VALID_DAYS = 15;   // 유효기간은 견적일부터 15일이 기본
-/** 고객에게 내보내도 되는 사진. 판매처 등 남의 사진은 사용 허락을 확인하지 못해 직원 화면에만 보인다 */
+/** 고객에게 내보내도 되는 사진. 판매처와 웹에서 찾은 사진은 사용 허락을 확인하지 못해 직원 화면에만 보인다 */
 export const PHOTO_OUT = ['공식', '직접 찍음'];
 
 const cut = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);

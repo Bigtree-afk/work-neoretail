@@ -101,7 +101,7 @@ export async function mountQuotes(el, host) {
       const p = x.photo && by.get(x.photo), hold = p && p.photo && !p.photo.out;
       return `<div class="qt-row" data-i="${i}"><div class="qt-ph qt-ac"><button data-do="pic" title="사진 바꾸기" aria-label="${esc(x.name)} 사진 바꾸기">${p && p.photo ? thumb(p) : '<span>사진<br>고르기</span>'}</button>
           <span class="qt-pick" hidden><input id="quotePhotoInput-${i}" autocomplete="off" placeholder="사진 있는 상품 검색" data-ac="quotePhoto" data-key="${i}">${x.photo ? '<button class="btn btn-outline btn-sm" data-do="nopic">사진 빼기</button>' : ''}<span id="quotePhotoSuggest-${i}" class="qt-sug" style="display:none"></span></span></div>
-        <div class="qt-nm"><input data-k="name" value="${esc(x.name)}" placeholder="품목 이름" aria-label="품목 이름"><input data-k="spec" value="${esc(x.spec)}" placeholder="규격이나 설명" aria-label="규격이나 설명">${hold ? '<small class="warn">판매처 사진이라 고객 견적서에는 빠져요</small>' : ''}</div>
+        <div class="qt-nm"><input data-k="name" value="${esc(x.name)}" placeholder="품목 이름" aria-label="품목 이름"><input data-k="spec" value="${esc(x.spec)}" placeholder="규격이나 설명" aria-label="규격이나 설명">${hold ? '<small class="warn">사용 허락을 확인하지 못한 사진이라 고객 견적서에는 빠져요</small>' : ''}</div>
         <label>수량<input data-k="qty" inputmode="numeric" value="${won(x.qty)}"></label><label>단가<input data-k="price" inputmode="numeric" value="${x.price == null ? '' : won(x.price)}" placeholder="적어 주세요" class="${x.price == null ? 'need' : ''}"></label>
         <strong>${x.price == null ? '' : won(x.price * x.qty) + '원'}</strong>
         <span class="qt-mv"><button data-do="up" aria-label="위로" ${i ? '' : 'disabled'}>▲</button><button data-do="del" aria-label="${esc(x.name)} 빼기">✕</button></span></div>`;

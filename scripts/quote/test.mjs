@@ -22,8 +22,8 @@ const mk = (products = true) => {
   const db = d1();
   if (products) {
     db.raw.exec('CREATE TABLE products (id TEXT PRIMARY KEY, data TEXT, version INTEGER, updated_at INTEGER)');
-    const add = (id, name, kind, more) => db.raw.prepare('INSERT INTO products VALUES (?, ?, 1, 1)').run(id, JSON.stringify({ id, name, spec: '', category: 'POS', photo: kind && { key: KEY(id), kind, page: 'https://shop.invalid/x', src: 'https://shop.invalid/y.jpg' }, costPrice: COST, ...more }));
-    add('ec-1', '지어낸 포스', '공식', { salePrice: 900000 }); add('ec-2', '지어낸 단말기', '판매처'); add('ec-3', '지어낸 서버', '직접 찍음'); add('ec-4', '안 쓰는 장비', '공식', { hidden: true });
+    const add = (id, name, kind, more) => db.raw.prepare('INSERT INTO products VALUES (?, ?, 1, 1)').run(id, JSON.stringify({ id, name, spec: '', category: 'POS', photo: kind && { key: KEY(id), kind, page: 'https://shop.invalid/x', src: 'https://shop.invalid/y.jpg' }, cost: COST, ...more }));
+    add('ec-1', '지어낸 포스', '공식', { sale: 900000 }); add('ec-2', '지어낸 단말기', '웹에서 찾음'); add('ec-3', '지어낸 서버', '직접 찍음'); add('ec-4', '안 쓰는 장비', '공식', { use: '안 씀' });
   }
   return { JOBS_DB: db, AUTH_SECRET: 'test', NEO_FILES: { async get(k) { return { body: 'JPG:' + k }; } },
     STORES_KV: { async get(k, t) { const v = k === 'equipment_catalog' ? JSON.stringify({ items: [{ id: 'eq-1', category: 'POS', name: '지어낸 키오스크', costPrice: COST, salePrice: 1800000 }, { id: 'eq-2', category: 'POS', name: '값 없는 장비', costPrice: COST, salePrice: 0 }] }) : null; return t === 'json' ? JSON.parse(v) : v; } } };
