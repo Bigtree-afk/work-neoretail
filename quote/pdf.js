@@ -3,7 +3,7 @@
  *   drawPages(doc, photos) → [canvas]      doc = core.js publicDoc(), photos = 줄 순서대로 그림 또는 null
  *   pdfFile(canvases)      → Blob          글자도 그림으로 들어가므로 PDF 안에서 글자를 긁을 수는 없다
  */
-import { dayText, hangul, won } from './core.js';
+import { dayText, hangul, partSum, sumParts, vatNote, won } from './core.js';
 
 // 색과 글꼴은 5월 제안서와 같은 계열. 밴 제안서와 함께 바꿀 때는 여기와 q/view.css 두 곳
 const INK = '#0A1F3D', SUB = '#4A5B73', LINE = '#DDE3EC', CREAM = '#F5F2EA', GOLD = '#B89968', PALE = '#C9D2E0';
@@ -53,27 +53,30 @@ export function drawPages(doc, photos = []) {
   y = 150;
 
   // 받는 분(왼쪽) · 공급자(오른쪽)
-  const top = y, mid = 318;
+  const top = y, bx = 300, mid = bx + 12;
   let ly = top;
-  for (const l of wrap((doc.to.name || '받는 분') + ' 귀중', mid - M - 26, 18, true, 3)) { text(l, M, ly + 4, { px: 18, bold: true, color: doc.to.name ? INK : '#8893A6' }); ly += 23; }
+  for (const l of wrap((doc.to.name || '받는 분') + ' 귀중', bx - M - 20, 18, true, 3)) { text(l, M, ly + 4, { px: 18, bold: true, color: doc.to.name ? INK : '#8893A6' }); ly += 23; }
   if (doc.to.person) { text(doc.to.person + ' 님', M, ly + 2, { px: 11 }); ly += 18; }
   text('요청하신 내용으로 견적을 드립니다.', M, ly + 4, { px: 10.5, color: SUB }); ly += 17;
-  let ry = top;
+  let ry = top + 28;
   const f = doc.from, who = [doc.staff.name, doc.staff.phone].filter(Boolean).join('  ');
-  for (const [k, v] of [['대표', f.ceo], ['사업자번호', f.biz], ['주소', f.address], ['전화', f.phone], ['입금 계좌', f.account], ['담당', who]]) {
+  c.fillStyle = INK; c.fillRect(bx, top - 14, W - M - bx, 22); text('견적 내는 회사', mid, top + 1, { px: 10, bold: true, color: '#fff' });
+  for (const [k, v] of [['상호', f.name], ['사업자번호', f.biz], ['대표', f.ceo], ['주소', f.address], ['전화', f.phone], ['입금 계좌', f.account], ['담당', who]]) {
     if (!v) continue;
     text(k, mid, ry, { px: 9.5, color: SUB });
-    const ls = wrap(v, W - M - mid - 58, 10, false, 3);
-    ls.forEach((l, i) => text(l, mid + 58, ry + i * 13.5, { px: 10 })); ry += ls.length * 13.5 + 3;
+    const big = k === '상호', ls = wrap(v, W - M - mid - 68, big ? 12 : 10, big, 3);
+    ls.forEach((l, i) => text(l, mid + 58, ry + i * 13.5, { px: big ? 12 : 10, bold: big })); ry += ls.length * 13.5 + 4;
   }
+  c.strokeStyle = INK; c.lineWidth = 1; c.strokeRect(bx + 0.5, top - 13.5, W - M - bx - 1, ry - top + 8);
   y = Math.max(ly, ry) + 12;
 
-  c.fillStyle = CREAM; c.fillRect(M, y, W - 2 * M, 60);
+  c.fillStyle = CREAM; c.fillRect(M, y, W - 2 * M, 74);
   text('합계 금액', M + 16, y + 26, { px: 11, bold: true });
-  text(`일금 ${hangul(doc.total)}원정, 부가세 포함`, M + 16, y + 44, { px: 9.5, color: SUB });
-  text(won(doc.total), W - M - 32, y + 40, { px: 27, bold: true, right: true }); text('원', W - M - 16, y + 39, { px: 12, bold: true, right: true });
-  if (doc.month) { y += 60; c.strokeStyle = CREAM; c.lineWidth = 1.4; c.strokeRect(M + 0.7, y + 0.7, W - 2 * M - 1.4, 27); text('매달 내는 사용료 (합계와 따로, 부가세 포함)', M + 16, y + 18, { px: 10, color: SUB }); text(won(doc.month.total) + '원', W - M - 16, y + 18, { px: 12, bold: true, right: true }); y -= 28; }
-  y += 80; head();
+  text(`일금 ${hangul(doc.total)}원정, 부가세 포함`, M + 16, y + 43, { px: 9.5, color: SUB });
+  text(`공급가액 ${won(doc.supply)}원 + 부가세 ${won(doc.vat)}원`, M + 16, y + 60, { px: 9.5, color: SUB });
+  text(won(doc.total), W - M - 32, y + 46, { px: 27, bold: true, right: true }); text('원', W - M - 16, y + 45, { px: 12, bold: true, right: true });
+  if (doc.month) { y += 74; c.strokeStyle = CREAM; c.lineWidth = 1.4; c.strokeRect(M + 0.7, y + 0.7, W - 2 * M - 1.4, 27); text('매달 내는 사용료 (합계와 따로, 부가세 포함)', M + 16, y + 18, { px: 10, color: SUB }); text(won(doc.month.total) + '원', W - M - 16, y + 18, { px: 12, bold: true, right: true }); y -= 46; }
+  y += 92; text(vatNote(doc), X.sum, y - 5, { px: 9, color: SUB, right: true }); head();
 
   doc.items.forEach((x, i) => {
     const pic = pics && x.photo && photos[i], w = X.qty - 34 - X.name;
@@ -81,7 +84,7 @@ export function drawPages(doc, photos = []) {
     const th = n.length * 14.5 + s.length * 12.5, h = Math.max(pic ? PIC + 9 : 30, th + 14);
     const part = (doc.parts || []).find((p) => p.at === i);
     if (y + h + (part ? 24 : 0) > H - M - 22) { page(); head(); }
-    if (part) { c.fillStyle = CREAM; c.fillRect(M, y, W - 2 * M, 24); text(part.name, M + 4, y + 16, { px: 10.5, bold: true }); text(`소계 ${won(part.sum)}`, X.sum, y + 16, { px: 10, color: SUB, right: true }); y += 24; }
+    if (part) { c.fillStyle = CREAM; c.fillRect(M, y, W - 2 * M, 24); text(part.name, M + 4, y + 16, { px: 10.5, bold: true }); text(partSum(part), X.sum, y + 16, { px: 10, color: SUB, right: true }); y += 24; }
     if (pic) { const k = Math.min(PIC / pic.width, PIC / pic.height, 4), pw = pic.width * k, ph = pic.height * k; c.drawImage(pic, M + 3 + (PIC - pw) / 2, y + (h - ph) / 2, pw, ph); }
     let ty = y + (h - th) / 2 + 11;
     n.forEach((l) => { text(l, X.name, ty, { px: 11, bold: true }); ty += 14.5; });
@@ -94,11 +97,14 @@ export function drawPages(doc, photos = []) {
   });
 
   // 끝: 왼쪽에 비고, 오른쪽에 합계. 비고가 길면 다음 쪽으로 이어진다
-  if (y + (doc.month ? 104 : 82) > H - M - 14) page();
+  const parts = sumParts(doc).length > 1 ? sumParts(doc) : [];
+  if (y + (doc.month ? 104 : 82) + (parts.length ? parts.length * 17 + 8 : 0) > H - M - 14) page();
   y += 22; const from = y;
   if (doc.memo) {
     text('비고', M, y, { px: 11, bold: true }); c.fillStyle = GOLD; c.fillRect(M, y + 5, 22, 2);
   }
+  for (const p of parts) { text(p.name, X.qty - 32, y, { px: 10, color: SUB }); text(won(p.sum) + '원', X.sum, y, { px: 10, right: true }); y += 17; }
+  if (parts.length) { rule(y - 9, LINE, 0.7, X.qty - 32); y += 8; }
   for (const [k, v, b] of [['공급가액', doc.supply], ['부가세 (10%)', doc.vat], ['합계', doc.total, true]]) {
     if (b) { rule(y - 7, INK, 1.2, X.qty - 32); y += 11; }
     text(k, X.qty - 32, y, { px: b ? 11.5 : 10.5, bold: b, color: b ? INK : SUB }); text(won(v) + '원', X.sum, y, { px: b ? 12.5 : 10.5, bold: b, right: true }); y += 17;

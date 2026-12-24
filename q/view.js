@@ -1,5 +1,5 @@
 /** 📄 고객이 보는 견적서 (로그인 없음) — 서버는 functions/api/quote-view.js */
-import { dayText, won } from '../quote/core.js';
+import { dayText, partSum, sumParts, vatNote, won } from '../quote/core.js';
 import { drawPages, fileName, pdfFile, saveFile, toImage } from '../quote/pdf.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,17 +9,17 @@ export async function mountView(el, api) {
   let doc;
   try { doc = await api.open(); } catch (e) { el.innerHTML = `<header><h1>견적서</h1></header><p class="err">${esc(e.message)}</p>`; return; }
   const f = doc.from, row = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
-  const part = (i) => { const p = (doc.parts || []).find((y) => y.at === i); return p ? `<li class="part"><b>${esc(p.name)}</b><span>소계 ${won(p.sum)}원</span></li>` : ''; };
+  const part = (i) => { const p = (doc.parts || []).find((y) => y.at === i); return p ? `<li class="part"><b>${esc(p.name)}</b><span>${partSum(p)}</span></li>` : ''; };
   el.innerHTML = `<header><p>${esc(f.name)}</p><h1>견적서</h1><small>${dayText(doc.date)} · ${esc(doc.no)}</small></header>
     <p class="to">${esc(doc.to.name)} 귀중</p>${doc.to.person ? `<p>${esc(doc.to.person)} 님</p>` : ''}
-    <div class="sum"><span>합계 금액<br><small>부가세 포함</small></span><b>${won(doc.total)}원</b></div>
+    <section class="co" aria-label="견적 내는 회사"><h2>견적 내는 회사</h2><dl>${row('상호', f.name)}${row('사업자번호', f.biz)}${row('대표', f.ceo)}${row('주소', f.address)}${row('전화', f.phone)}${row('입금 계좌', f.account)}${row('담당', [doc.staff.name, doc.staff.phone].filter(Boolean).join(' '))}</dl></section>
+    <div class="sum"><span>합계 금액<br><small>부가세 포함</small></span><b>${won(doc.total)}원</b><small>공급가액 ${won(doc.supply)}원 + 부가세 ${won(doc.vat)}원</small></div>
     ${doc.month ? `<div class="mon"><span>매달 내는 사용료<br><small>합계와 따로, 부가세 포함</small></span><b>${won(doc.month.total)}원</b></div>` : ''}
-    <small>${dayText(doc.valid)}까지 유효한 견적이에요.</small>
+    <small>${dayText(doc.valid)}까지 유효한 견적이에요. ${vatNote(doc)}예요.</small>
     <ul>${doc.items.map((x, i) => `${part(i)}<li class="${x.photo ? '' : 'np'}">${x.photo ? `<span class="pic" data-i="${i}"></span>` : ''}<div><b>${esc(x.name)}</b>${x.spec ? `<small>${esc(x.spec)}</small>` : ''}
       <div class="p">${x.inc ? `<span>${won(x.qty)}개, 세트에 포함</span>` : `<span>${x.price ? won(x.price) + '원' : '무상'} × ${won(x.qty)}</span><strong>${won(x.price * x.qty)}원</strong>`}</div></div></li>`).join('')}</ul>
-    <dl class="tot"><div><dt>공급가액</dt><dd>${won(doc.supply)}원</dd></div><div><dt>부가세 (10%)</dt><dd>${won(doc.vat)}원</dd></div><div><dt>합계</dt><dd>${won(doc.total)}원</dd></div></dl>
+    <dl class="tot">${sumParts(doc).length > 1 ? sumParts(doc).map((p) => `<div class="pt"><dt>${esc(p.name)}</dt><dd>${won(p.sum)}원</dd></div>`).join('') : ''}<div><dt>공급가액</dt><dd>${won(doc.supply)}원</dd></div><div><dt>부가세 (10%)</dt><dd>${won(doc.vat)}원</dd></div><div><dt>합계</dt><dd>${won(doc.total)}원</dd></div></dl>
     ${doc.memo ? `<h2>비고</h2><p class="memo">${esc(doc.memo)}</p>` : ''}
-    <h2>공급자</h2><dl class="from">${row('상호', f.name)}${row('대표', f.ceo)}${row('사업자번호', f.biz)}${row('주소', f.address)}${row('전화', f.phone)}${row('입금 계좌', f.account)}${row('담당', [doc.staff.name, doc.staff.phone].filter(Boolean).join(' '))}</dl>
     <button type="button">PDF 파일로 받기</button><p class="say" role="status"></p>`;
 
   const blobs = doc.items.map((x, i) => (x.photo ? Promise.resolve(api.photo(i)).catch(() => null) : null));

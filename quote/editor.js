@@ -7,7 +7,7 @@
  *     asked: { id, job, store, name, text } | null — 메신저 업무가 넘겨준 것,
  *     canShare(파일?) → 휴대폰 공유창을 쓸 수 있는가, share({title,text,url|files}) }
  */
-import { FROM_KEYS, blankQuote, cleanGuide, cleanQuote, live, missing, ordered, noPrice, priceKey, publicDoc, addDays, dayText, today, totals, won, VALID_DAYS } from './core.js';
+import { FROM_KEYS, blankQuote, cleanGuide, cleanQuote, live, missing, ordered, noPrice, priceKey, publicDoc, addDays, dayText, sumParts, today, totals, won, VALID_DAYS } from './core.js';
 import { drawPages, fileName, pdfFile, toImage } from './pdf.js';
 import { docFile, fill, fromQuote, holds, parseTemplate, readTerms, valuesOf } from './contract.js';
 import { APART, INCLUDED, JOBS, KIT, MONTHLY, KIT_GROUPS, choices, hear, placeOf, slotOf, tidy } from './listen.js';
@@ -266,7 +266,8 @@ export async function mountQuotes(el, host) {
     const live_ = l && l.until > Date.now(), names = (a) => esc(a.slice(0, 4).map((x) => x.name || x.kind || '이름 없는 줄').join(', ') + (a.length > 4 ? ` 외 ${a.length - 4}개` : ''));
     const blank = live(S.q).filter((x) => !x.name), free = live(S.q).filter((x) => x.name && noPrice(x)), rest = gap.filter((s) => !/^(고르지 않은 장비|가격\(|가격 확인)/.test(s));
     const src = live(S.q).map((x) => [x, by.get(x.ref)]), diff = src.filter(([x, y]) => !x.inc && y && y.price != null && y.price !== x.price).map(([x]) => x), about = src.filter(([x, y]) => !y && !x.free && info(x).guide && info(x).guide.price === x.price).map(([x]) => x), unknown = src.filter(([x, y]) => !x.free && !x.inc && (!y || y.price == null) && !about.includes(x)).map(([x]) => x);
-    box.innerHTML = `<div class="qt-sum"><span>합계, 부가세 포함</span><b>${won(t.total)}원</b></div>${t.month ? `<div class="qt-sum mon"><span>매달 내는 사용료, 부가세 포함</span><b>${won(t.month.total)}원</b></div>` : ''}
+    const parts = sumParts(publicDoc(S.q, () => false));
+    box.innerHTML = `<div class="qt-sum"><span>합계, 부가세 포함</span><b>${won(t.total)}원</b></div><p class="qt-how">${parts.length > 1 ? parts.map((p) => `${p.name} ${won(p.sum)}`).join(' + ') + '<br>' : ''}공급가액 ${won(t.supply)}원 + 부가세 ${won(t.vat)}원</p>${t.month ? `<div class="qt-sum mon"><span>매달 내는 사용료, 부가세 포함</span><b>${won(t.month.total)}원</b></div>` : ''}
       ${rest.length ? `<p class="qt-gap">아직 비어 있어요: ${esc(rest.join(', '))}</p>` : ''}
       ${blank.length ? `<div class="qt-check"><p><b>고르지 않은 장비 ${blank.length}개</b> ${names(blank)}</p><button class="btn btn-outline btn-sm" data-do="dropblank">모두 견적서에서 빼기</button></div>` : ''}
       ${free.length ? `<div class="qt-check"><p><b>가격이 없거나 0원인 품목 ${free.length}개</b> ${names(free)}</p><button class="btn btn-outline btn-sm" data-do="dropfree">모두 견적서에서 빼기</button> <button class="btn btn-outline btn-sm" data-do="allfree">무상으로 넣기</button></div>` : ''}

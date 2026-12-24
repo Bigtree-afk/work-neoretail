@@ -24,6 +24,7 @@
 .qt-mv{display:flex;flex-direction:column;gap:4px}.qt-mv button{width:26px;height:26px;border:0;background:none;color:var(--gray-500,#6B7280);cursor:pointer}
 .qt small.warn{color:#92400E}.qt .qt-memo{border-top:1px solid var(--gray-200,#E5E7EB);padding-top:10px}
 .qt-sum{display:flex;justify-content:space-between;align-items:baseline}.qt-sum b{font-size:22px;font-variant-numeric:tabular-nums}
+.qt-how{margin:2px 0 6px;color:var(--gray-600,#4B5563);font-variant-numeric:tabular-nums}
 .qt-gap{margin:4px 0;color:#92400E}.qt-btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.qt-end{margin-left:auto}
 .qt-link{border-top:1px solid var(--gray-200,#E5E7EB);padding-top:8px;margin-bottom:8px}.qt-link b,.qt-link small{display:block}.qt-link small{color:var(--gray-600,#4B5563)}
 .qt-pages{background:var(--gray-200,#E5E7EB);padding:10px;border-radius:6px;display:grid;gap:10px}.qt-pages canvas{width:100%;height:auto;display:block;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2)}
