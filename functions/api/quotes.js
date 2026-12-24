@@ -7,6 +7,7 @@
  *        state: '작성 중' | '링크 만듦' | '보냄' | '기간 지남' | '계약서 작성'. 보냄은 직원이 보내기·복사·저장을 누른 때다 (고객이 받았는지는 모른다)
  *   POST { op:'save', quote, version }   → { quote, version, link }     새 견적은 id 없이
  *   POST { op:'link', id, version }      → 고객 링크를 만들거나 지금 내용을 링크에 반영
+ *   POST { op:'word', w, ref }           → 이 말에는 이 상품을 골랐다고 기억
  *   POST { op:'sent', id, how }          → 직원이 보내기를 눌렀다고 적는다. how: 'link' | 'file' | 'copy'
  *   POST { op:'unlink', id }             → 링크를 끊는다 (그 주소는 다시 살아나지 않는다)
  *   POST { op:'remove', id }             → 목록에서 빼고 링크도 끊는다 (자료는 남는다)
@@ -15,7 +16,7 @@
  */
 import { ADMIN_EMAILS } from '../_shared/auth.js';
 import { ensureQuotes, itemList, json, newToken, parse, productPhoto } from '../_shared/quotes.js';
-import { cleanFrom, cleanQuote, endOfDay, missing, publicDoc, today, totals } from '../../quote/core.js';
+import { cleanFrom, cleanQuote, endOfDay, live, missing, publicDoc, today, totals } from '../../quote/core.js';
 
 const isAdmin = (email) => ADMIN_EMAILS.includes(String(email || '').toLowerCase());
 const linkOf = (r) => (r.token ? { token: r.token, until: r.until, stale: r.pub_version !== r.version } : null);
@@ -41,12 +42,12 @@ export async function onRequestGet({ request, env, data }) {
     const r = await db.prepare(`SELECT * FROM quotes WHERE id = ?1 AND removed = 0`).bind(id).first();
     return r ? json(full(r)) : GONE();
   }
-  const [rows, items, set] = await Promise.all([
+  const [rows, items, set, words] = await Promise.all([
     db.prepare(`SELECT * FROM quotes WHERE removed = 0 ORDER BY created_at DESC LIMIT 300`).all(), itemList(env),
-    settings(db),
+    settings(db), db.prepare(`SELECT w, ref FROM quote_words ORDER BY n DESC, at DESC LIMIT 2000`).all(),
   ]);
-  const list = (rows.results || []).map((r) => { const q = cleanQuote(parse(r.data)); return { id: r.id, no: r.no, to: q.to.name, date: q.date, valid: q.valid, total: totals(q).total, count: q.items.length, by: q.staff.name, link: !!r.token && r.until > Date.now() }; });
-  return json({ list, items, ...set, admin: isAdmin(email) });
+  const list = (rows.results || []).map((r) => { const q = cleanQuote(parse(r.data)); return { id: r.id, no: r.no, to: q.to.name, date: q.date, valid: q.valid, total: totals(q).total, count: live(q).length, by: q.staff.name, link: !!r.token && r.until > Date.now() }; });
+  return json({ list, items, words: words.results || [], ...set, admin: isAdmin(email) });
 }
 
 export async function onRequestPost({ request, env, data }) {
@@ -61,6 +62,12 @@ export async function onRequestPost({ request, env, data }) {
   const now = Date.now(), id = String(p.id || '');
 
   if (p.op === 'save') return save(db, p, email, now);
+  // 직원이 그 말에 고른 상품을 기억한다 → 다음에 같은 말이면 먼저 보여 준다
+  if (p.op === 'word') {
+    const w = String(p.w || '').slice(0, 80), ref = String(p.ref || '').slice(0, 80); if (!w || !ref) return oops(400, 'bad_request', '요청을 읽지 못했어요');
+    await db.prepare(`INSERT INTO quote_words (w, ref, at) VALUES (?1, ?2, ?3) ON CONFLICT(w, ref) DO UPDATE SET n = n + 1, at = excluded.at`).bind(w, ref, now).run();
+    return json({ ok: true });
+  }
   if (p.op === 'settings') {
     if (!isAdmin(email)) return oops(403, 'admin_only', '회사 정보와 계약서 양식은 관리자만 고칠 수 있어요');
     const put = (k, v) => db.prepare(`INSERT INTO quote_settings (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(k, JSON.stringify(v)).run();
@@ -93,9 +100,9 @@ export async function onRequestPost({ request, env, data }) {
     if (q.valid < today(now)) return oops(400, 'past', '유효기간이 지났어요. 날짜를 고쳐 주세요');
     // 내보내도 되는 사진만 담는다. 화면이 보낸 말은 믿지 않고 상품 목록에서 다시 확인한다
     const keys = new Map();
-    for (const pid of new Set(q.items.map((x) => x.photo).filter(Boolean))) { const ph = await productPhoto(db, pid); if (ph && ph.out) keys.set(pid, ph.key); }
+    for (const pid of new Set(live(q).map((x) => x.photo).filter(Boolean))) { const ph = await productPhoto(db, pid); if (ph && ph.out) keys.set(pid, ph.key); }
     const r = await db.prepare(`UPDATE quotes SET token = COALESCE(token, ?3), pub = ?4, pub_photos = ?5, pub_version = version, until = ?6 WHERE id = ?1 AND version = ?2 AND removed = 0 RETURNING *`)
-      .bind(id, cur.version, newToken(), JSON.stringify(publicDoc(q, (x) => keys.has(x))), JSON.stringify(q.items.map((x) => keys.get(x.photo) || null)), endOfDay(q.valid)).first();
+      .bind(id, cur.version, newToken(), JSON.stringify(publicDoc(q, (x) => keys.has(x))), JSON.stringify(live(q).map((x) => keys.get(x.photo) || null)), endOfDay(q.valid)).first();
     return r ? json(full(r)) : BUSY();
   }
   return oops(400, 'bad_request', '알 수 없는 요청이에요');

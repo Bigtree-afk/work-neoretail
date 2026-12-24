@@ -6,7 +6,7 @@
  * 회사 정보와 계약서 문구: quote_settings 표에만 둔다 (저장소가 공개라서 코드에 적지 않는다).
  * 원가: 카탈로그에는 원가가 함께 있다. itemList() 가 이름·판매가만 골라 내보내므로 견적 화면에도 원가가 가지 않는다.
  */
-import { PHOTO_OUT } from '../../quote/core.js';
+import { photoOut } from '../../quote/core.js';
 
 export const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' },
@@ -21,6 +21,7 @@ export async function ensureQuotes(db) {
        contract TEXT, token TEXT UNIQUE, pub TEXT, pub_photos TEXT, pub_version INTEGER, until INTEGER, removed INTEGER NOT NULL DEFAULT 0, job TEXT, sent_at INTEGER, sent_how TEXT,
        created_at INTEGER NOT NULL, created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS quotes_job ON quotes (job)`,
+    `CREATE TABLE IF NOT EXISTS quote_words (w TEXT NOT NULL, ref TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1, at INTEGER NOT NULL, PRIMARY KEY (w, ref))`,
     `CREATE TABLE IF NOT EXISTS quote_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
   ].map((s) => db.prepare(s)));
   ready.add(db);
@@ -33,7 +34,7 @@ async function productRows(db, id) {
     return ((await (id ? st.bind(id) : st).all()).results || []).map((r) => parse(r.data)).filter((d) => d && d.id);
   } catch (e) { if (/no such table/i.test(String(e && e.message))) return []; throw e; }
 }
-const photoOf = (d) => (d && d.photo && d.photo.key ? { key: d.photo.key, kind: String(d.photo.kind || ''), out: PHOTO_OUT.includes(d.photo.kind) } : null);
+const photoOf = (d) => (d && d.photo && d.photo.key ? { key: d.photo.key, kind: String(d.photo.kind || ''), out: photoOut(d.photo) } : null);
 export async function productPhoto(db, id) { return id ? photoOf((await productRows(db, id))[0]) : null; }
 
 /** 견적에 넣을 수 있는 것: 장비 카탈로그(판매가 있음) + 상품 목록(사진 있음). 원가는 여기서 끊긴다 */

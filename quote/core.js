@@ -3,10 +3,13 @@
  *
  * 견적 하나의 모양 (직원만 봄)
  *   { id, no, to:{name, person}, storeId, date, valid, from:{…공급자}, staff:{name, phone}, vat:'별도'|'포함',
- *     job:{id, text}, items:[{ ref, name, spec, qty, price, photo }], memo }
+ *     job:{id, text}, items:[{ ref, name, spec, qty, price, free, photo, kind, used }], memo, priceOk }
  *     job   = 이 견적을 부탁한 메신저 업무의 번호와 요청 글 (직원만 봄)
  *     ref   = 고른 장비·상품의 id (직접 적은 줄은 빈 값)
- *     price = 고객에게 보일 판매 단가. 아직 모르면 null (0 은 "무상")
+ *     price = 고객에게 보일 판매 단가. 아직 모르면 null. 0 은 free(무상으로 주기로 함)일 때만 내보낸다
+ *     qty   = 0 이면 견적서에서 빠진다 (구성표에 깔아 둔 줄). 고객에게 나가는 것은 모두 live() 를 거친다
+ *     kind  = 구성표의 줄 이름이나 직원이 말한 말, used = 중고. 둘 다 직원 화면에서 고를 때 쓴다
+ *     priceOk = 가격을 확인한 표시. 그 뒤에 품목, 수량, 가격이 바뀌면 다시 확인해야 한다
  *     photo = 사진을 쓸 상품의 id. 사진 파일 이름과 출처는 서버가 상품 목록에서 찾는다
  *
  * 고객에게 나가는 것은 publicDoc() 이 고른 칸뿐이다. 새 칸을 더할 때는 고객이 봐도 되는지 먼저 확인할 것.
@@ -14,8 +17,9 @@
  */
 export const VATS = ['별도', '포함'];
 export const MAX_ITEMS = 60, VALID_DAYS = 15;   // 유효기간은 견적일부터 15일이 기본
-/** 고객에게 내보내도 되는 사진. 판매처와 웹에서 찾은 사진은 사용 허락을 확인하지 못해 직원 화면에만 보인다 */
-export const PHOTO_OUT = ['공식', '직접 찍음'];
+/** 고객에게 내보내도 되는 사진: 우리가 찍은 것, 제조사 사진(공식), 직원이 써도 된다고 확인한 것(ok). 직원이 안 된다고 한 제조사 사진과 나머지는 직원 화면에만 보인다
+ *  제조사 사진은 2026-12-24 대표가 허락을 직접 받기로 하고 먼저 쓰기로 했다 */
+export const photoOut = (p) => !!p && (p.kind === '직접 찍음' || p.ok === true || (p.kind === '공식' && p.ok !== false));
 
 const cut = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const lines = (v, n) => String(v == null ? '' : v).replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, n);
@@ -33,7 +37,7 @@ export const cleanFrom = (f) => Object.fromEntries(FROM_KEYS.map((k) => [k, cut(
 
 export function blankQuote(now) {
   const date = today(now);
-  return { id: '', no: '', to: { name: '', person: '' }, storeId: '', date, valid: addDays(date, VALID_DAYS), from: cleanFrom(), staff: { name: '', phone: '' }, vat: '별도', job: { id: '', text: '' }, items: [], memo: '' };
+  return { id: '', no: '', to: { name: '', person: '' }, storeId: '', date, valid: addDays(date, VALID_DAYS), from: cleanFrom(), staff: { name: '', phone: '' }, vat: '별도', job: { id: '', text: '' }, items: [], memo: '', priceOk: '' };
 }
 
 export function cleanQuote(q) {
@@ -46,27 +50,35 @@ export function cleanQuote(q) {
     vat: VATS.includes(q.vat) ? q.vat : VATS[0], job: { id: cut(q.job && q.job.id, 80), text: lines(q.job && q.job.text, 2000) },
     items: (Array.isArray(q.items) ? q.items : []).slice(0, MAX_ITEMS).map((x) => ({
       ref: cut(x && x.ref, 80), name: cut(x && x.name, 120), spec: cut(x && x.spec, 160), qty: num(x && x.qty, 9999),
-      price: x == null || x.price == null || x.price === '' ? null : num(x.price, 999999999), photo: cut(x && x.photo, 80) || null,
+      price: x && x.free ? 0 : x == null || x.price == null || x.price === '' ? null : num(x.price, 999999999), free: !!(x && x.free), photo: cut(x && x.photo, 80) || null,
+      kind: cut(x && x.kind, 60), used: !!(x && x.used),
     })),
-    memo: lines(q.memo, 1000),
+    memo: lines(q.memo, 1000), priceOk: cut(q.priceOk, 20),
   };
 }
 
+/** 견적서에 들어가는 줄 */
+export const live = (q) => q.items.filter((x) => x.qty > 0);
+export const noPrice = (x) => x.price == null || (!x.price && !x.free);
+const label = (l) => l.slice(0, 3).map((x) => x.name || x.kind || '이름 없는 줄').join(', ') + (l.length > 3 ? ` 외 ${l.length - 3}개` : '');
+/** 지금 품목과 가격의 지문 */
+export function priceKey(q) { let h = 5381; for (const ch of JSON.stringify([q.vat, live(q).map((x) => [x.name, x.qty, x.price, x.free, x.used])])) h = (h * 33 + ch.codePointAt(0)) >>> 0; return h.toString(36); }
+
 /** 고객에게 주기 전에 채워야 할 것. 없으면 빈 배열 */
 export function missing(q) {
-  const m = [], live = q.items.filter((x) => x.name);
+  const m = [], on = live(q), blank = on.filter((x) => !x.name), free = on.filter((x) => x.name && noPrice(x));
   if (!q.to.name) m.push('받는 분');
   if (!q.from.name) m.push('공급자');
-  if (!live.length) m.push('품목');
-  if (q.items.some((x) => !x.name)) m.push('이름이 빈 품목');
-  if (live.some((x) => x.price == null)) m.push('단가가 빈 품목');
-  if (live.some((x) => !x.qty)) m.push('수량이 0인 품목');
+  if (!on.length) m.push('품목');
+  if (blank.length) m.push(`고르지 않은 장비(${label(blank)})`);
+  if (free.length) m.push(`가격(${label(free)})`);
   if (q.valid < q.date) m.push('견적일보다 늦은 유효기간');
+  if (!m.length && q.priceOk !== priceKey(q)) m.push('가격 확인');
   return m;
 }
 
 export function totals(q) {
-  const sum = q.items.reduce((s, x) => s + (x.price || 0) * x.qty, 0);
+  const sum = live(q).reduce((s, x) => s + (x.price || 0) * x.qty, 0);
   if (q.vat === '포함') { const supply = Math.round(sum / 1.1); return { supply, vat: sum - supply, total: sum }; }
   const vat = Math.round(sum * 0.1);
   return { supply: sum, vat, total: sum + vat };
@@ -93,7 +105,7 @@ export function publicDoc(q, photoOk) {
   return {
     no: q.no, to: { name: q.to.name, person: q.to.person }, date: q.date, valid: q.valid, vat: q.vat,
     from: cleanFrom(q.from), staff: { name: q.staff.name, phone: q.staff.phone },
-    items: q.items.map((x) => ({ name: x.name, spec: x.spec, qty: x.qty, price: x.price, photo: !!(x.photo && photoOk(x.photo)) })),
+    items: live(q).map((x) => ({ name: x.name + (x.used && !/중고/.test(x.name) ? ' (중고)' : ''), spec: x.spec, qty: x.qty, price: x.price, photo: !!(x.photo && photoOk(x.photo)) })),
     ...totals(q), memo: q.memo,
   };
 }

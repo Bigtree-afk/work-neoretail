@@ -7,6 +7,7 @@ import { onRequestPost as viewPost } from '../../functions/api/quote-view.js';
 import { onRequest as gate } from '../../functions/api/_middleware.js';
 import * as C from '../../quote/core.js';
 import * as K from '../../quote/contract.js';
+import * as L from '../../quote/listen.js';
 
 function d1() {
   const db = new DatabaseSync(':memory:');
@@ -23,7 +24,7 @@ const mk = (products = true) => {
   if (products) {
     db.raw.exec('CREATE TABLE products (id TEXT PRIMARY KEY, data TEXT, version INTEGER, updated_at INTEGER)');
     const add = (id, name, kind, more) => db.raw.prepare('INSERT INTO products VALUES (?, ?, 1, 1)').run(id, JSON.stringify({ id, name, spec: '', category: 'POS', photo: kind && { key: KEY(id), kind, page: 'https://shop.invalid/x', src: 'https://shop.invalid/y.jpg' }, cost: COST, ...more }));
-    add('ec-1', '지어낸 포스', '공식', { sale: 900000 }); add('ec-2', '지어낸 단말기', '웹에서 찾음'); add('ec-3', '지어낸 서버', '직접 찍음'); add('ec-4', '안 쓰는 장비', '공식', { use: '안 씀' });
+    add('ec-1', '지어낸 포스', '공식', { sale: 900000 }); add('ec-5', '쓰지 말라고 한 스캐너', '공식', { photo: { key: KEY('ec-5'), kind: '공식', ok: false } }); add('ec-2', '지어낸 단말기', '웹에서 찾음'); add('ec-3', '지어낸 서버', '직접 찍음'); add('ec-4', '안 쓰는 장비', '공식', { use: '안 씀' });
   }
   return { JOBS_DB: db, AUTH_SECRET: 'test', PRODUCT_PHOTOS: { async get(k) { return { body: 'JPG:' + k }; } },
     STORES_KV: { async get(k, t) { const v = k === 'equipment_catalog' ? JSON.stringify({ items: [{ id: 'eq-1', category: 'POS', name: '지어낸 키오스크', costPrice: COST, salePrice: 1800000 }, { id: 'eq-2', category: 'POS', name: '값 없는 장비', costPrice: COST, salePrice: 0 }] }) : null; return t === 'json' ? JSON.parse(v) : v; } } };
@@ -35,8 +36,9 @@ const post = async (env, body, email = STAFF, type) => out(await onRequestPost({
 const get = async (env, q = '', email = STAFF) => out(await onRequestGet({ env, data: email ? { nsUser: { email } } : {}, request: new Request('https://t.invalid/api/quotes' + q) }));
 const view = async (env, body, type) => out(await viewPost({ env, data: {}, request: req(body, type) }));
 const FROM = { name: '예시 회사', ceo: '김예시', biz: '000-00-00000', address: '예시시 예시로 1', phone: '', account: '' };
-const Q = (o = {}) => ({ ...C.blankQuote(), to: { name: '별빛마트', person: '' }, storeId: 'st-secret', from: FROM, staff: { name: '한바다', phone: '' }, memo: '설치비 포함',
-  items: [{ ref: 'ec-1', name: '포스', spec: '신품', qty: 2, price: 900000, photo: 'ec-1' }, { ref: 'ec-2', name: '단말기', spec: '', qty: 1, price: 100000, photo: 'ec-2' }, { ref: 'ec-3', name: '서버', spec: '', qty: 1, price: 0, photo: 'ec-3', costPrice: COST, cost: COST }], ...o });
+const ok = (q) => ({ ...q, priceOk: C.priceKey(C.cleanQuote(q)) });
+const Q = (o = {}) => ok({ ...C.blankQuote(), to: { name: '별빛마트', person: '' }, storeId: 'st-secret', from: FROM, staff: { name: '한바다', phone: '' }, memo: '설치비 포함',
+  items: [{ ref: 'ec-1', name: '포스', spec: '신품', qty: 2, price: 900000, photo: 'ec-1' }, { ref: 'ec-2', name: '단말기', spec: '', qty: 1, price: 100000, photo: 'ec-2' }, { ref: 'ec-3', name: '서버', spec: '', qty: 1, price: 0, free: true, photo: 'ec-3', costPrice: COST, cost: COST }], ...o });
 let n = 0; const t = async (name, f) => { await f(); n++; console.log('✓', name); };
 
 await t('유효기간은 견적일부터 15일, 날짜는 한국 시각', () => {
@@ -54,7 +56,7 @@ await t('한글 금액', () => {
 });
 await t('장비 목록: 판매가는 있고 원가와 안 쓰는 장비는 없다. 상품 표가 아직 없어도 열린다', async () => {
   const r = await get(mk()); assert.equal(r.s, 200); assert.ok(!r.t.includes(String(COST)) && !/cost/i.test(r.t) && !r.t.includes('안 쓰는') && !r.t.includes('shop.invalid'));
-  assert.deepEqual(r.items.map((x) => [x.ref, x.price, x.photo && x.photo.out]), [['eq-1', 1800000, null], ['eq-2', null, null], ['ec-1', 900000, true], ['ec-2', null, false], ['ec-3', null, true]]);
+  assert.deepEqual(r.items.map((x) => [x.ref, x.price, x.photo && x.photo.out]), [['eq-1', 1800000, null], ['eq-2', null, null], ['ec-1', 900000, true], ['ec-5', null, false], ['ec-2', null, false], ['ec-3', null, true]]);
   assert.equal((await get(mk(false))).items.length, 2);
 });
 await t('로그인하지 않으면 직원용은 전부 막힌다', async () => {
@@ -149,5 +151,47 @@ await t('메신저 업무: 번호가 견적에 남고, 그 번호로 지금 상�
   await post(env, { op: 'contract', id, contract: { tpl: '시험', values: {} } }); assert.equal((await of()).quotes[0].state, '계약서 작성');
   const o = await post(env, { op: 'save', quote: Q({ job: { id: 'talk-78' }, date: '2020-01-01', valid: '2020-01-16' }) }); assert.equal((await of('talk-78')).quotes[0].state, '기간 지남');
   await post(env, { op: 'remove', id: o.quote.id }); assert.deepEqual((await of('talk-78')).quotes, []);
+});
+await t('수량 0인 줄은 합계에도 고객 화면에도 없고, 사진 번호도 밀리지 않는다', async () => {
+  const env = mk(), q = Q(), items = [{ ref: '', name: '', kind: '라벨 프린터', qty: 0, price: null }, { ref: 'ec-2', name: '빠지는 단말기', qty: 0, price: 500000, photo: 'ec-2' }, ...q.items];
+  const a = await post(env, { op: 'save', quote: ok({ ...q, items }) }), l = await post(env, { op: 'link', id: a.quote.id, version: 1 }); assert.equal(l.s, 200); assert.equal(a.quote.items.length, 5);
+  const v = await view(env, { t: l.link.token }); assert.equal(v.doc.items.length, 3); assert.equal(v.doc.total, 2090000); assert.ok(!v.t.includes('빠지는') && !v.t.includes('라벨 프린터'));
+  assert.equal((await view(env, { t: l.link.token, photo: 0 })).t, 'JPG:' + KEY('ec-1')); assert.equal((await view(env, { t: l.link.token, photo: 1 })).s, 404); assert.equal((await view(env, { t: l.link.token, photo: 2 })).t, 'JPG:' + KEY('ec-3'));
+});
+await t('가격: 확인하지 않았거나, 비었거나, 0원이면 내보내지 못한다. 무상은 직원이 고른 것만', async () => {
+  const env = mk(), q = Q(), link = async (x) => { const a = await post(env, { op: 'save', quote: x }); return post(env, { op: 'link', id: a.quote.id, version: 1 }); };
+  assert.match((await link({ ...q, priceOk: '' })).message, /가격 확인/); assert.equal((await link(q)).s, 200);
+  assert.match((await link({ ...q, items: q.items.map((x, i) => (i ? x : { ...x, price: 800000 })) })).message, /가격 확인/);   // 확인한 뒤에 바꿈
+  assert.match((await link(ok({ ...q, items: [{ name: '영원짜리', qty: 1, price: 0 }] }))).message, /가격\(영원짜리\)/); assert.match((await link(ok({ ...q, items: [{ name: '', kind: '돈통', qty: 1, price: 1 }] }))).message, /고르지 않은 장비\(돈통\)/);
+  assert.equal(C.publicDoc(C.cleanQuote({ items: [{ name: '포스', qty: 1, price: 1, used: true }] }), () => false).items[0].name, '포스 (중고)');
+});
+// 지어낸 상품 목록 — 진짜 목록은 저장소에 올리지 않는다
+const CAT = [['s1', '서버PC', '', 'PC', 900000], ['c1', '클라이언트PC', '', 'PC', 600000], ['c2', '클라이언트PC(중고)', '', 'PC', 250000, '중고'], ['k1', '포스키보드/가나', '', '키보드', 60000], ['k2', '포스키보드/다라', '', '키보드', 70000],
+  ['p1', '영수프린터', '빅솔론 SRP-350', '프린터', 150000], ['p2', '영수프린터', '세우 LK-T21', '프린터', 140000], ['l1', '바코드라벨프린터', 'LK-B30', '프린터', null], ['m1', '고객용모니터 10인치', '', '모니터', 120000], ['h1', '핸드스캐너', '유선', '스캐너', 80000],
+  ['g1', '고정스캐너', '360도', '스캐너', 200000], ['d1', '돈통', '', '금전함', 50000], ['x1', '돈통내피', '', '부품', 9000], ['n1', '포스다이 차단줄', '', '포스다이', 30000]].map(([ref, name, spec, category, price, cond = '']) => ({ ref, name, spec, category, price, cond, photo: null }));
+const brief = (s, w) => L.hear(s, CAT, w).lines.map((x) => [x.kit ? '포스 구성' : x.item || (x.state === 'none' ? '없음' : x.cands.join('/')), x.qty, x.price]);
+await t('쭉 적은 글: 수량과 가격을 읽고, 목록에 있는 것만 넣는다', () => {
+  assert.deepEqual(brief('포스 두 대랑 빅솔론 영수증 프린터 하나 십오만 원, 돈통 두 개 팔만 원씩'), [['포스 구성', 2, null], ['p1', 1, 150000], ['d1', 2, 80000]]);
+  assert.deepEqual(brief('영수증 프린터 3대 총 42만원 / 차단줄 하나'), [['p1/p2', 3, 140000], ['n1', 1, null]]);
+  assert.deepEqual(brief('핸드스캐너 세 대 아니 네 대 돈통은 빼고 클라이언트 중고로 한 대'), [['h1', 4, null], ['c2', 1, null]]);
+  assert.deepEqual(brief('순번 발권기 한 대 사십만 원'), [['없음', 1, 400000]]); assert.deepEqual(brief('돈통 하나는 서비스로'), [['d1', 1, 0]].map((x) => x)); assert.deepEqual(brief(''), []);
+  assert.deepEqual(brief('영수증 프린터 하나', [{ w: '영수프린터', ref: 'p2' }]), [['p2', 1, null]]);   // 전에 고른 것
+  assert.deepEqual(brief('다 합쳐서 삼백만 원 포스 두 대'), [['포스 구성', 2, null]]);
+  for (const [a, b] of [['백십오만', 1150000], ['3만2천', 32000], ['1850000', 1850000], ['천이백만', 12000000]]) assert.equal(L.number(a), b);
+});
+await t('포스 2대 구성: 서버 1, 클라이언트 1, 나머지 세트 2씩, 다른 장비는 0', () => {
+  const k = Object.fromEntries(L.KIT.map(([a, f]) => [a, f(2)])); for (const [a, b] of [['서버', 1], ['클라이언트', 1], ['포스 키보드', 2], ['영수증 프린터', 2], ['듀얼 모니터', 2], ['핸드 스캐너', 2], ['360도 스캐너', 0], ['라벨 프린터', 0], ['핸디 터미널', 0]]) assert.equal(k[a], b, a);
+  const c = (s, u) => { const r = L.choices(s, u, CAT); return r.item || r.cands; }; assert.equal(c('클라이언트'), 'c1'); assert.equal(c('클라이언트', true), 'c2'); assert.deepEqual(c('포스 키보드'), ['k1', 'k2']); assert.equal(c('360도 스캐너'), 'g1'); assert.deepEqual(c('돈통', true), []);
+  assert.equal(L.slotOf(L.hear('스캐너 하나', CAT).lines[0].w), '핸드 스캐너'); assert.equal(L.tidy('신)지어낸 허브(GNM000000001)'), '지어낸 허브');
+});
+await t('고른 상품을 기억하고, 자주 고른 것이 먼저다', async () => {
+  const env = mk(); for (const ref of ['a', 'b', 'b']) assert.equal((await post(env, { op: 'word', w: '돈통', ref })).s, 200); assert.equal((await post(env, { op: 'word', w: '', ref: 'a' })).s, 400);
+  assert.deepEqual((await get(env)).words.map((x) => x.ref), ['b', 'a']);
+});
+await t('계약 조건을 쭉 적으면 양식의 칸에 들어간다', () => {
+  const F = K.parseTemplate('@이름 선지급 시험\n@칸 방식 | 방식 | 고르기:A1 건수,A2 회수,B 기간 | A1 건수\n@칸 개월수 | 개월 | 숫자\n@칸 영업지원금 | 지원금 | 숫자\n@칸 신용건당회수액 | 신용 | 숫자\n@칸 체크건당회수액 | 체크 | 숫자\n@칸 반복지급 | 반복 | 고르기:예,아니오 | 아니오\n@칸 제외금액 | 제외 | 숫자\n@칸 제외기준 | 기준 | 고르기:이하,미만 | 이하\n@칸 간편결제제외 | 간편 | 고르기:예,아니오 | 아니오\n---\n@만약 반복지급=예\n다시 준다\n@끝\n|| 상호 | {{갑_상호}} ||');
+  const r = K.readTerms('선불 300만원 주고 건당 50원씩 차감, 끝나면 다시 지급, 2년, 5,000원 미만 제외, 페이 제외, 체크카드는 25원씩', [F]);
+  assert.deepEqual(r.values, { 방식: 'A2 회수', 개월수: '24', 영업지원금: '3000000', 신용건당회수액: '50', 체크건당회수액: '25', 반복지급: '예', 제외금액: '5000', 제외기준: '미만', 간편결제제외: '예' });
+  assert.deepEqual(K.fill(F, K.valuesOf(F, { 갑_상호: '별빛마트' }, r.values)).blocks, [{ t: 'p', s: '다시 준다' }, { t: 'bx', cells: ['상호', '별빛마트'] }]); assert.equal(K.readTerms('아무 조건', [F]).tpl, '');
 });
 console.log(n + '개 통과');
