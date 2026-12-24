@@ -23,7 +23,6 @@ export const BIG = {
 };
 export const AS_OUT = { free: '무상 AS', paid: '유상 AS', sale: '고장으로 인한 장비 판매' };
 export const STAGES = ['상담', '일정', '조사', '인건비 정산', '수금'];   // 재고조사 순서
-export const APPROVALS = ['지출결의', '연차·반차', '휴일근무', '출장', '일반 기안'];   // 전자결재는 업무로 만들지 않고 결재 화면을 연다
 /** 모든 업무에 따로 적는 할 일. 출고가 있으면 출고·설치 확인 버튼이 나온다 */
 export const TODO = { ship: '출고', visit: '방문 설치', remote: '원격', pickup: '회수', paper: '서류' };
 export const COST = { support: '무상 지원', prepaid: '선불', postpaid: '후불' };

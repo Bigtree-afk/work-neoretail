@@ -7,7 +7,7 @@
  */
 import { photoUrl, searchStores } from './job-rules.js';
 
-export const S = { me: null, staff: [], products: [], cats: [], onProducts: null, stores: null, storesErr: '', onLogin: null, onStores: null };
+export const S = { me: null, docs: false, staff: [], products: [], cats: [], onProducts: null, stores: null, storesErr: '', onLogin: null, onStores: null };
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const rid = () => Date.now().toString(36) + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => (b % 36).toString(36)).join('');

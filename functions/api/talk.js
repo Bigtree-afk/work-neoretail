@@ -17,6 +17,7 @@ import { maskSecrets } from '../_shared/line-text.js';
 import { runQwen } from '../_shared/qwen.js';
 import { okEndpoint, okKeys } from '../_shared/webpush.js';
 import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
+import { docsOn, seedDocs, turnCount } from '../_shared/talk-docs.js';
 import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isPhotoKey, isRid, jobSort, kindOf, kstDay, readAi, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
 
 const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
@@ -88,7 +89,7 @@ export async function onRequestGet(ctx) {
     await bridge(ctx, me);
     const rows = (await db.prepare(`${MSG} WHERE id > ?1 ORDER BY id LIMIT 200`).bind(after).all()).results || [];
     if (!rows.length) return json({ last: after });
-    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email), left: await leftOf(db) });
+    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email), left: await leftOf(db), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}) });
   }
   const room = q.get('room');
   if (room) {
@@ -115,6 +116,7 @@ export async function onRequestGet(ctx) {
   if (q.get('recent')) return json({ jobs: jobsIn(await db.prepare(`SELECT data FROM jobs ORDER BY rowid DESC LIMIT 150`).all()) });
 
   await bridge(ctx, me);
+  if (docsOn(env)) await seedDocs(db, me);
   const [last, prev, mute, from] = await db.batch([
     db.prepare(`SELECT COALESCE(max(id), 0) AS n FROM talk_messages`),
     db.prepare(`${MSG} WHERE id IN (SELECT max(id) FROM talk_messages WHERE kind NOT IN ('gone', 'mark') GROUP BY room)`),
@@ -123,7 +125,7 @@ export async function onRequestGet(ctx) {
   ]);
   const left = await leftOf(db), unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
   return json({
-    on: true, me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
+    on: true, ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}), me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
     rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, left: left[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
   });
 }

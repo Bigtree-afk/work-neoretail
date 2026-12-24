@@ -2,7 +2,7 @@
  * 💬 업무 메신저 — 업무 등록, 매장 찾기, 업무 카드 (규칙은 job-rules.js)
  */
 import {
-  APPROVALS, AS_HOW, AS_OUT, BIG, COND, COST, GRADES, ITEMS, ITEM_BY, SEND, SHIP_HOW, STAGES, TODO, URGENCY, canAssign, canShip, costOf, equipText, hasRequest, isDirect, isDone, jobSort,
+  AS_HOW, AS_OUT, BIG, COND, COST, GRADES, ITEMS, ITEM_BY, SEND, SHIP_HOW, STAGES, TODO, URGENCY, canAssign, canShip, costOf, equipText, hasRequest, isDirect, isDone, jobSort,
   kindOf, kstDay, lineText, looksSecret, missingOf, needsCheck, needsDeposit, normThread, planText, rootDone, rootsOf, stageNo, stageOf, titleOf, todoOf, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, showDlg, store, thumbs } from './base.js';
@@ -49,7 +49,7 @@ addEventListener('pointerdown', () => { down = true; }, true);
 for (const x of ['pointerup', 'pointercancel']) addEventListener(x, () => { down = false; setTimeout(flush, 60); }, true);
 addEventListener('focusout', () => setTimeout(flush, 200));
 const typing = (id) => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file' && $(id) && $(id).contains(a)); };
-const DRAW = { paneNew: () => drawNew(), paneFind: () => drawFind(), sheet: () => drawSheet() };
+export const DRAW = { paneNew: () => drawNew(), paneFind: () => drawFind(), sheet: () => drawSheet() };
 function flush() { if (down) return; for (const id of [...waiting]) if (!typing(id)) { waiting.delete(id); DRAW[id](); } }
 export function calm(id) { waiting.add(id); flush(); }
 export function drawAll() { drawNew(); drawFind(); drawSheet(); hooks.changed(); }
@@ -112,7 +112,6 @@ function jobTabs(l, at) {
     ${at === 'new' && !on && o.length ? '<div class="none">같은 일이면 새로 등록하지 말고 여기에 이어서 적어 주세요.</div>' : ''}<div class="jl">${show.map((j) => jobCard(j, at)).join('') || `<div class="none">${on ? '완료 업무가 없어요' : '진행 중인 업무가 없어요'}</div>`}</div>`;
 }
 
-const APPROVE = 'https://work.neoretail.net/m/eapproval/#form';   // 결재는 work 에서 올린다. 테스트 메신저에도 같은 주소
 export function drawNew() {
   const el = $('paneNew'); if (!el) return;
   const e = F.edit, j = e && cache.get(e.id), check = e && e.action === 'check', subs = subsOf(F.kind), ready = F.store || F.unknown;
@@ -128,11 +127,10 @@ export function drawNew() {
   }
   el.innerHTML = `${saved ? savedBox() : ''}<h2>${check ? 'Qwen이 등록한 업무 확인' : '새 업무 등록'}</h2>
     ${check ? `<div class="f pre">${esc((rootsOf(normThread(j))[0] || {}).text || '')}</div><div class="none">틀린 칸을 고치고 수량을 적은 뒤 확인을 눌러 주세요.</div>` : ''}
-    ${seg('kind', check ? BIGS : { ...BIGS, approval: '전자결재' }, F.kind, 'big')}
-    ${F.kind === 'approval' ? `<p class="none">사내 결재는 매장을 고르지 않고 work의 결재 화면에서 올려요. 양식은 그 화면에서 골라 주세요.</p><div class="pre">${APPROVALS.map(esc).join(' · ')}</div><a class="go" href="${APPROVE}" target="_blank" rel="noopener">결재 화면 열기</a>` : ''}
+    ${seg('kind', BIGS, F.kind, 'big').replace(/<\/div>$/, check || !S.docs ? '$&' : '<button type="button" data-doc="new">전자결재</button>$&')}
     ${Object.keys(subs).length && F.kind !== 'supplies' ? `<div class="f"><span class="lb">세부 업무</span>${seg('sub', subs, F.sub)}</div>` : ''}
     ${F.kind === 'as' ? '<div class="none">무상, 유상, 고장으로 인한 장비 판매는 완료할 때 골라요.</div>' : F.kind === 'stock' ? `<div class="none">${STAGES.join(' → ')} 순서로 진행해요.</div>` : ''}
-    ${F.kind && F.kind !== 'approval' ? `<div class="f"><span class="lb">매장</span>
+    ${F.kind ? `<div class="f"><span class="lb">매장</span>
       ${F.store ? storeLine(F.store, 'unstore')
       : F.unknown ? `<div class="warn">매장은 나중에 확인해도 돼요. 들은 이름과 전화번호를 적어 주세요.</div>
         <div class="two" style="margin-top:8px"><input type="text" data-f="name" maxlength="100" placeholder="들은 매장 이름" aria-label="들은 매장 이름" value="${esc(F.name)}"><input type="tel" data-f="phone" maxlength="30" placeholder="전화번호" aria-label="전화번호" value="${esc(F.phone)}"></div>
@@ -141,7 +139,7 @@ export function drawNew() {
     </div>` : F.kind ? '' : '<p class="none">업무를 고르고, 매장을 고르고, 적으면 대화방에 올라가고 work에 업무로 등록돼요.</p>'}
     ${!check && F.store && jobsOf ? jobsOf.err ? `<div class="err">${esc(jobsOf.err)}</div>` : !jobsOf.jobs ? '<div class="none">이 매장의 업무를 찾는 중이에요</div>'
       : jobsOf.jobs.length ? `<div class="f"><span class="lb">이 매장의 업무</span>${jobTabs(jobsOf.jobs, 'new')}</div>` : '' : ''}
-    ${F.kind && F.kind !== 'approval' && (ready || check) ? `${formHtml()}
+    ${F.kind && (ready || check) ? `${formHtml()}
       ${F.unknown || check ? '' : `<div class="f"><span class="lb">전화한 분 (선택)</span><div class="two"><input type="text" data-f="contact" maxlength="40" placeholder="이름" aria-label="전화한 분 이름" value="${esc(F.contact)}"><input type="tel" data-f="phone" maxlength="30" placeholder="전화번호" aria-label="전화한 분 전화번호" value="${esc(F.phone)}"></div></div>`}
       <div class="f">${photoBtn('new')}${photoBox(F.photos, 'new')}</div>${foot(check ? '확인했어요' : '등록하기')}${check ? '<button type="button" class="link" data-do="unedit">나중에 확인하기</button>' : ''}` : ''}`;
   const p = el.querySelector('[data-picker]');

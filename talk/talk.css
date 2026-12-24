@@ -12,7 +12,7 @@ h1{font-size:17px;font-weight:700}h2{font-size:17px;font-weight:700;margin-botto
 /* 틀: 휴대폰은 한 화면씩, 넓은 화면은 방 목록 · 대화 · 등록 세 칸 */
 #app{position:fixed;inset:0;display:flex;flex-direction:column;background:#fff}
 #rooms,#chat,#side{flex:1;min-height:0;display:none;flex-direction:column}
-[data-view=rooms] #rooms,[data-view=room] #chat,:is([data-view=new],[data-view=find],[data-view=set]) #side{display:flex}
+[data-view=rooms] #rooms,[data-view=room] #chat,:is([data-view=new],[data-view=find],[data-view=docs],[data-view=set]) #side{display:flex}
 header{background:var(--navy);color:#fff;padding:calc(12px + var(--safe-t)) 16px 12px;display:flex;align-items:center;gap:8px;flex:none}
 header h1{flex:1}
 #back{color:#fff;font-size:30px;line-height:22px;width:44px;height:36px;margin:-7px 0 -7px -14px}
@@ -22,7 +22,7 @@ header h1{flex:1}
 [data-view=room] #tabs{display:none}
 #sideTabs{display:none}
 #side>section{display:none;overflow-y:auto;flex:1;padding:16px 16px 28px;overscroll-behavior:contain}
-[data-side=new] #paneNew,[data-side=find] #paneFind,[data-side=set] #paneSet{display:block}
+[data-side=new] #paneNew,[data-side=find] #paneFind,[data-side=docs] #paneDocs,[data-side=set] #paneSet{display:block}
 [data-view]:not([data-view=room]):not([data-view=rooms]) #side{padding-top:var(--safe-t)}
 @media(min-width:900px){
   #app{display:grid;grid-template-columns:290px minmax(0,1fr) 410px}
@@ -31,7 +31,7 @@ header h1{flex:1}
   #tabs,#back{display:none}
   #sideTabs{display:flex;border-bottom:1px solid var(--line);flex:none}
   #sideTabs button{flex:1;padding:14px 4px;font-weight:600;color:var(--sub)}
-  body[data-side=new] [data-go=new],body[data-side=find] [data-go=find],body[data-side=set] [data-go=set]{color:var(--navy);box-shadow:inset 0 -3px var(--navy)}
+  body[data-side=new] [data-go=new],body[data-side=find] [data-go=find],body[data-side=docs] [data-go=docs],body[data-side=set] [data-go=set]{color:var(--navy);box-shadow:inset 0 -3px var(--navy)}
 }
 
 /* 방 목록 */
@@ -99,6 +99,10 @@ textarea{resize:vertical;min-height:76px}
 .ph img{width:100%;height:100%;object-fit:cover;display:block}
 .ph i{position:absolute;inset:auto 0 0;background:rgba(20,30,45,.72);color:#fff;font-style:normal;font-size:12px;text-align:center}.ph.bad i{background:var(--red)}
 .ph>button{position:absolute;top:0;right:0;width:28px;height:28px;background:rgba(20,30,45,.72);color:#fff;border-radius:0 0 0 9px;font-size:17px}
+
+/* 전자결재 */
+#sideTabs em{margin-left:5px}.dh{display:block;width:100%;text-align:left}.dh .wh{display:block}.go.no{background:#fff;color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}.go.no:disabled{opacity:.5}
+.dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px;margin:11px 0}.dl dt{color:var(--sub);font-size:14px}.dl dd{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* 업무 카드 */
 .job{border:1px solid var(--line);border-radius:10px;background:#fff;padding:11px 13px;margin-bottom:9px}

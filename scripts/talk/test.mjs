@@ -12,6 +12,8 @@ import { encrypt, newVapid, okEndpoint, sendPush, vapidHeader } from '../../func
 import { notify } from '../../functions/_shared/talk.js';
 import { b64urlDecode as unb64, b64urlEncode as b64, verifySession } from '../../functions/_shared/auth.js';
 import { d1JobsPost } from '../../functions/_shared/jobs-d1.js';
+import { onRequestGet as docsGet, onRequestPost as docsPost } from '../../functions/api/talk/docs.js';
+import * as D from '../../talk/doc-rules.js';
 import * as C from '../../talk/job-rules.js';
 
 globalThis.fetch = async () => { throw new Error('시험 중에는 네트워크를 쓰지 않는다'); };
@@ -28,7 +30,7 @@ function d1() {
   };
   return { raw: db, prepare: st, async batch(l) { await 0; db.exec('BEGIN'); try { const r = l.map((s) => s.go()); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
-const USERS = { googleClientId: 'x', users: [{ email: 'a@example.com', name: '한바다' }, { email: 'b@example.com', name: '오솔길' }] };
+const USERS = { googleClientId: 'x', users: [{ email: 'a@example.com', name: '한바다' }, { email: 'b@example.com', name: '오솔길' }, { email: 'c@example.com', name: '윤슬' }] };
 const mk = (o = {}) => ({ JOBS_DB: d1(), JOBS_BACKEND: 'd1', TALK: 'on', SYNC_SECRET: 'x', AUTH_SECRET: 'test-secret', ATTACHMENTS: { m: new Map(), async put(k, v) { this.m.set(k, v); } }, STORES_KV: { get: async (k) => (k === 'whitelist' ? JSON.stringify(USERS) : null) }, ...o });
 let seq = 0; const rid = () => 'testrequest' + String(++seq).padStart(5, '0');
 const later = [];   // waitUntil 로 미룬 일 (알림)
@@ -374,6 +376,52 @@ await t('알림: 쓴 사람 빼고, 끈 방은 빼되 담당은 받고, 지운 �
   assert.equal(await notify(env, 'on', o, net), 1); assert.deepEqual(hit.sort(), ['b1', 'b2']); hit.length = 0;
   await send(env, { op: 'mute', room: 'as', on: true }, 'b@example.com'); assert.equal(await notify(env, 'on', o, net), 0); assert.equal(await notify(env, 'on', { ...o, must: ['b@example.com'] }, net), 1); assert.deepEqual(hit, ['b1']);   // 410 이었던 b2 는 지워짐
   assert.equal(await notify(env, 'admin', { ...o, must: ['b@example.com'] }, net), 0); assert.equal(await sendPush({ endpoint: 'https://evil.invalid/' }, {}, {}, net), 'gone');
+});
+// ── 전자결재 (테스트 메신저) ──
+const docs = async (env, body, email = 'a@example.com') => {
+  const c = { env, waitUntil, data: { nsUser: { email } }, request: new Request('https://t.invalid/api/talk/docs', body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) };
+  const r = await (body ? docsPost : docsGet)(c); return { s: r.status, ...(await r.json()) };
+};
+const PAY = (o) => ({ op: 'new', rid: rid(), type: 'pay', fields: { method: '법인카드', amount: '1,254,000', date: '2026-12-28', account: '110-123-456789', body: '공구 구입' }, line: ['오솔길'], ...o }), dk = () => mk({ TALK_DOCS: 'sample' }), oneDoc = (r, id) => r.docs.find((d) => d.id === id);
+await t('결재: 켜지 않으면 메뉴도 자료도 없음', async () => {
+  const env = mk(); assert.equal((await get(env)).docs, undefined); assert.equal((await docs(env)).s, 403); assert.equal((await docs(env, PAY())).s, 403);
+  assert.equal(env.JOBS_DB.raw.prepare(`SELECT count(*) n FROM sqlite_master WHERE name LIKE 'talk_doc%'`).get().n, 0);
+});
+await t('결재: 예시가 직원마다 한 번만, 다섯 종류 모두, 되돌려도 직접 올린 것은 그대로', async () => {
+  const env = dk(), [h] = await Promise.all([get(env), get(env)]); assert.equal(h.docs, 3);
+  const l = await docs(env); assert.equal(l.docs.length, 8); assert.deepEqual(new Set(l.docs.map((d) => d.type)), new Set(Object.keys(D.DOCS))); assert.deepEqual([...new Set(l.docs.map((d) => d.role))].sort(), ['cc', 'line', 'mine']);
+  assert.ok(!JSON.stringify(l).includes('@')); assert.equal((await docs(env, null, 'b@example.com')).docs.length, 8);
+  const mine = await docs(env, PAY()); for (const d of l.docs.filter((x) => x.turn)) await docs(env, { op: 'ok', rid: rid(), id: d.id });
+  assert.equal((await docs(env)).turn, 0); const r = await docs(env, { op: 'reset', rid: rid() }); assert.deepEqual([r.turn, r.docs.length], [3, 9]); assert.ok(oneDoc(r, mine.id)); assert.equal((await docs(env, null, 'b@example.com')).docs.length, 9);
+});
+await t('결재: 올리기 → 승인, 남은 못 보고, 두 번 눌러도 한 번, 방에는 내용이 안 남음', async () => {
+  const env = dk(), last = (await get(env)).last, b = PAY(), r = await docs(env, b), d = oneDoc(r, r.id); assert.deepEqual([d.title, d.fields.amount, d.fields.account, d.role, d.status], ['지출결의 · 공구 구입', 1254000, '110-123-456789', 'mine', 'wait']);
+  assert.equal((await docs(env, b)).dup, true); assert.equal(oneDoc(await docs(env, null, 'c@example.com'), r.id), undefined);
+  assert.equal((await docs(env, { op: 'ok', rid: rid(), id: r.id })).error, 'not_turn'); assert.equal((await docs(env, { op: 'ok', rid: rid(), id: r.id }, 'c@example.com')).s, 404); assert.equal((await docs(env, { op: 'recall', rid: rid(), id: r.id }, 'b@example.com')).error, 'not_mine');
+  const n = await get(env, '?after=' + last, {}, 'b@example.com'); assert.equal(n.docs, 1); assert.ok(!JSON.stringify(n).includes('공구')); assert.deepEqual(Object.values(n.unread), []);
+  const ok = { op: 'ok', rid: rid(), id: r.id, text: '확인' }, two = await Promise.all([docs(env, ok, 'b@example.com'), docs(env, ok, 'b@example.com')]); assert.ok(two.every((x) => x.s === 200));
+  const e = oneDoc(await docs(env), r.id); assert.deepEqual([e.status, e.history.map((h) => h.act + (h.text || ''))], ['ok', ['올림', '승인확인']]); assert.equal((await docs(env, { op: 'recall', rid: rid(), id: r.id })).error, 'closed');
+  assert.equal(count(env), 0);   // 업무로는 만들지 않는다
+});
+await t('결재: 순서대로 결재, 반려·회수 뒤 고쳐서 다시, 참조는 끝난 뒤에만', async () => {
+  const env = dk(), c = 'c@example.com', B = 'b@example.com', r = await docs(env, PAY({ line: ['오솔길', '윤슬'] })), see = async (e) => oneDoc(await docs(env, null, e), r.id);
+  assert.equal((await docs(env, { op: 'ok', rid: rid(), id: r.id }, c)).error, 'not_turn'); await docs(env, { op: 'ok', rid: rid(), id: r.id }, B); assert.deepEqual([(await see(B)).turn, (await see(c)).turn], [false, true]);
+  await docs(env, { op: 'no', rid: rid(), id: r.id, text: '금액 확인' }, c); assert.equal((await see('a@example.com')).status, 'rej'); assert.equal((await docs(env, { ...PAY({ line: ['윤슬'] }), op: 'again', id: r.id }, B)).error, 'not_mine');
+  await docs(env, { ...PAY({ line: ['윤슬'], cc: ['오솔길', '윤슬'] }), op: 'again', id: r.id }); assert.equal(await see(B), undefined); assert.equal((await see(c)).turn, true);
+  await docs(env, { op: 'recall', rid: rid(), id: r.id }); assert.equal((await docs(env, { op: 'ok', rid: rid(), id: r.id }, c)).error, 'not_turn');
+  await docs(env, { ...PAY({ line: ['윤슬'], cc: ['오솔길'] }), op: 'again', id: r.id }); await docs(env, { op: 'ok', rid: rid(), id: r.id }, c); assert.deepEqual([(await see(B)).role, (await see(B)).cc], ['cc', ['오솔길']]);
+});
+await t('결재: 빠지거나 틀린 칸은 알려 주고, 반차는 0.5일', async () => {
+  const env = dk(), bad = async (o) => (await docs(env, PAY(o))).error, L = (f) => ({ type: 'leave', fields: { kind: '연차', from: '2026-12-28', to: '2026-12-29', days: '2', ...f } });
+  assert.deepEqual([await bad({ type: 'constructor' }), await bad({ line: [] }), await bad({ line: ['한바다'] }), await bad({ line: ['없는이'] }), await bad({ type: 'gen', fields: { body: '가' } }), await bad({ fields: { method: '법인카드', amount: '0' } }), await bad(L({ to: '2026-12-01' })), await bad(L({ from: '2026-02-31' })), await bad(L({ days: '0.3' }))],
+    ['need_type', 'need_line', 'need_line', 'bad_person', 'need_title', 'need_field', 'bad_field', 'bad_field', 'bad_field']);
+  const r = await docs(env, PAY(L({ kind: '반차(오전)', to: '', days: '' }))), h = await docs(env, PAY(L({ kind: '반차(오전)', to: '2026-12-28', days: '3' }))); assert.equal(r.error, undefined); assert.equal(oneDoc(h, h.id).fields.days, 0.5);
+  assert.equal(D.daysOf('연차', '2026-12-25', '2026-12-28'), 2); assert.equal(D.daysOf('연차', '2026-12-28', ''), '');
+});
+await t('결재 알림은 정해진 사람에게만', async () => {
+  const env = dk(), ks = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' }, hit = [];
+  for (const e of ['a', 'b', 'c']) await send(env, { op: 'sub', sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/' + e, keys: ks } }, e + '@example.com');
+  await notify(env, 'on', { room: 'docs', from: 'a@example.com', only: ['b@example.com'], title: 't', body: 'b', tag: 'x', url: '/talk/' }, async (u) => { hit.push(u.split('/').pop()); return new Response(null, { status: 201 }); }); assert.deepEqual(hit, ['b']);
 });
 await Promise.all(later);
 console.log(`\n${n}개 통과`);

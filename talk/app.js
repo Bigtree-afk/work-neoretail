@@ -6,6 +6,7 @@ import { ROOMS, sureStore, worthReading } from './job-rules.js';
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 import { readMsg, reading, why } from './read.js';
+import { docDirty, docsUI, forgetDocs, loadDocs, openDoc, setCount } from './docs.js';
 import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
 const wide = matchMedia('(min-width:900px)'), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -21,20 +22,23 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith('job-')) { if (!room && wide.matches) show('all'); if (!document.body.dataset.view) view('rooms'); openJob(h.slice(4)); return; }
   closeJob();
+  if (S.docs && h.startsWith('doc-')) { view('docs'); openDoc(h.slice(4)); return; }
   if (h.startsWith('room-') && ROOMS[h.slice(5)]) { show(h.slice(5)); return; }
-  if (['new', 'find', 'set'].includes(h)) { view(h); return; }
+  if (['new', 'find', 'set'].includes(h) || (S.docs && h === 'docs')) { view(h); return; }
   if (wide.matches) show(room || 'all'); else { room = ''; view('rooms'); }
 }
 function view(v) {
   document.body.dataset.view = v;
-  if (['new', 'find', 'set'].includes(v)) document.body.dataset.side = v;
+  if (['new', 'find', 'docs', 'set'].includes(v)) document.body.dataset.side = v;
   document.querySelectorAll('[data-go]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.go === v || (v === 'room' && b.dataset.go === 'rooms'))));
   if (v === 'find') loadFind();
+  if (v === 'docs') loadDocs();
   if (v === 'set') drawSet();
 }
 let inApp = false;   // 메신저 안에서 옮겨 온 적이 있나 (알림을 눌러 바로 열었을 때 뒤로 가면 앱 밖으로 나가 버린다)
 const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
 hooks.go = go;
+docsUI.changed = (n) => document.querySelectorAll('.docDot').forEach((d) => { d.hidden = !n; d.textContent = n; });
 hooks.changed = () => { if (room) drawMsgs(true); };
 
 // ── 방 목록 ────────────────────────────────────────────────────────────
@@ -142,10 +146,10 @@ function sync() {
     do {
       again = false; const r = await api('?after=' + last);
       if (!r.msgs) break;
-      last = r.last; r.jobs.forEach(putJob); const hit = new Set();
+      last = r.last; r.jobs.forEach(putJob); const hit = new Set(); let paper = false;
       for (const m of r.msgs) {
         const b = msgs[m.room];
-        if (m.kind === 'mark') { const k = JSON.parse(m.text), x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k; hit.add(m.room); continue; }
+        if (m.kind === 'mark') { const k = JSON.parse(m.text); if (k.doc) { paper = true; continue; } const x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k; hit.add(m.room); continue; }
         if (m.kind === 'gone') { if (b) b.list = b.list.filter((x) => String(x.id) !== m.text); hit.add(m.room); continue; }
         if (b && !b.list.some((x) => x.id === m.id)) { b.list = b.list.filter((x) => x.sentId !== m.id); b.list.push(m); }
         if (m.kind === 'text' && !m.mine) setTimeout(redraw, FRESH + 500);
@@ -153,6 +157,7 @@ function sync() {
       }
       rooms.forEach((x) => { x.unread = r.unread[x.id] || 0; x.left = r.left[x.id] || 0; });
       if (hit.has(room)) { if (only) loadLeft().catch(() => {}); drawMsgs(true); seen(); }
+      if (S.docs && paper) { setCount(r.docs || 0); if (document.body.dataset.side === 'docs') loadDocs(); }
       drawRooms(); if (r.jobs.length) { calm('paneFind'); calm('sheet'); }
       if (r.msgs.length === 200) again = true;
     } while (again);
@@ -260,7 +265,7 @@ setupIdea(() => { go('room-' + IDEA_ROOM); sync().then(() => { if (room === IDEA
 function gate(msg) { $('app').hidden = !!msg; $('gate').hidden = !msg; $('gateMsg').textContent = msg || ''; if (!msg) { $('gbtn').innerHTML = ''; $('pairBox').hidden = true; } }
 let gsi = null;
 async function showLogin(msg) {
-  S.me = null; clearTimeout(timer); forget(); closeJob(); closeIdea();
+  S.me = null; clearTimeout(timer); forget(); forgetDocs(); closeJob(); closeIdea();
   if (/ Line\/|KAKAOTALK/i.test(navigator.userAgent)) {   // LINE·카톡 안에서는 구글 로그인과 설치가 막힌다
     const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1');
     const kakao = /KAKAOTALK/i.test(navigator.userAgent);
@@ -290,7 +295,7 @@ let started = false;
 async function boot() {
   let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
   if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
-  S.me = r.me; S.staff = r.staff; rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
+  S.me = r.me; S.staff = r.staff; S.docs = r.docs !== undefined; document.querySelectorAll('[data-go=docs]').forEach((b) => { b.hidden = !S.docs; }); setCount(r.docs || 0); rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
   gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
   if (started) return; started = true;
   setInterval(recheck, 15e3);
@@ -304,7 +309,7 @@ wide.addEventListener('change', () => { if (S.me) route(); });
 //   적던 글·사진, 열어 둔 개선 요청 창이 있으면 미룬다. 서버가 답하지 않을 때도 그대로 둔다.
 const REST = 600e3, born = Date.now(); let refreshing = false;
 for (const x of ['pointerdown', 'keydown', 'input', 'wheel']) addEventListener(x, () => { touched = Date.now(); }, { passive: true, capture: true });
-const writing = () => $('idea').open || !!$('box').value.trim() || Object.values(draft).some((d) => d.text.trim() || d.photos.length) || reading.size > 0 || Object.values(msgs).some((b) => b.list.some((m) => m.state)) || dirty();
+const writing = () => $('idea').open || !!$('box').value.trim() || Object.values(draft).some((d) => d.text.trim() || d.photos.length) || reading.size > 0 || docDirty() || Object.values(msgs).some((b) => b.list.some((m) => m.state)) || dirty();
 async function freshen() {
   if (refreshing || !S.me || Date.now() - touched < REST || Date.now() - born < REST || writing()) return;
   refreshing = true;

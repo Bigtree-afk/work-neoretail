@@ -81,7 +81,7 @@ export async function vapidOf(db) {
 
 /**
  * 알림 보내기 (저장이 끝난 뒤, 응답을 기다리게 하지 않고)
- * @param o { room, from(email), title, body, tag, url, must:[email] }  must: 그 방 알림을 꺼도 받는 사람(담당이 된 직원 등)
+ * @param o { room, from(email), title, body, tag, url, must:[email], only:[email] }  only: 있으면 이 사람들에게만.  must: 그 방 알림을 꺼도 받는 사람(담당이 된 직원 등)
  */
 export async function notify(env, mode, o, fetcher) {
   const db = env.JOBS_DB, wl = await loadWhitelist(env);
@@ -89,8 +89,8 @@ export async function notify(env, mode, o, fetcher) {
     db.prepare(`SELECT endpoint, email, p256dh, auth FROM talk_push WHERE email <> ?1`).bind(o.from || ''),
     db.prepare(`SELECT email FROM talk_mute WHERE room = ?1`).bind(o.room),
   ]);
-  const quiet = new Set((mute.results || []).map((r) => r.email)), must = new Set(o.must || []);
-  const to = (subs.results || []).filter((s) => isAllowed(wl, s.email) && (mode === 'on' || ADMIN_EMAILS.includes(s.email)) && (!quiet.has(s.email) || must.has(s.email)));
+  const quiet = new Set((mute.results || []).map((r) => r.email)), must = new Set(o.only || o.must || []);
+  const to = (subs.results || []).filter((s) => isAllowed(wl, s.email) && (!o.only || must.has(s.email)) && (mode === 'on' || ADMIN_EMAILS.includes(s.email)) && (!quiet.has(s.email) || must.has(s.email)));
   if (!to.length) return 0;
   const vapid = await vapidOf(db), gone = []; let ok = 0;
   const payload = { title: o.title.slice(0, 80), body: o.body.slice(0, 180), tag: o.tag, url: o.url };

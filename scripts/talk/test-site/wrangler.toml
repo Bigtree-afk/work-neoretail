@@ -6,6 +6,8 @@ compatibility_date = "2026-04-22"
 [vars]
 JOBS_BACKEND = "d1"
 TALK = "on"
+# 메신저 안의 연습용 전자결재. 실제 결재와 이어져 있지 않아 운영에는 켜지 않는다
+TALK_DOCS = "sample"
 # Qwen 하루 상한(뉴런). 계정 무료분 10,000 안에서 work 3,000 + van 1,500 + 테스트 3,000
 AI_DAILY_NEURONS = "3000"
 
