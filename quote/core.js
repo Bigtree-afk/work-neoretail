@@ -3,7 +3,8 @@
  *
  * 견적 하나의 모양 (직원만 봄)
  *   { id, no, to:{name, person}, storeId, date, valid, from:{…공급자}, staff:{name, phone}, vat:'별도'|'포함',
- *     items:[{ ref, name, spec, qty, price, photo }], memo }
+ *     job:{id, text}, items:[{ ref, name, spec, qty, price, photo }], memo }
+ *     job   = 이 견적을 부탁한 메신저 업무의 번호와 요청 글 (직원만 봄)
  *     ref   = 고른 장비·상품의 id (직접 적은 줄은 빈 값)
  *     price = 고객에게 보일 판매 단가. 아직 모르면 null (0 은 "무상")
  *     photo = 사진을 쓸 상품의 id. 사진 파일 이름과 출처는 서버가 상품 목록에서 찾는다
@@ -32,7 +33,7 @@ export const cleanFrom = (f) => Object.fromEntries(FROM_KEYS.map((k) => [k, cut(
 
 export function blankQuote(now) {
   const date = today(now);
-  return { id: '', no: '', to: { name: '', person: '' }, storeId: '', date, valid: addDays(date, VALID_DAYS), from: cleanFrom(), staff: { name: '', phone: '' }, vat: '별도', items: [], memo: '' };
+  return { id: '', no: '', to: { name: '', person: '' }, storeId: '', date, valid: addDays(date, VALID_DAYS), from: cleanFrom(), staff: { name: '', phone: '' }, vat: '별도', job: { id: '', text: '' }, items: [], memo: '' };
 }
 
 export function cleanQuote(q) {
@@ -42,7 +43,7 @@ export function cleanQuote(q) {
     id: cut(q.id, 40), no: cut(q.no, 20),
     to: { name: cut(q.to && q.to.name, 80), person: cut(q.to && q.to.person, 40) }, storeId: cut(q.storeId, 80),
     date, valid, from: cleanFrom(q.from), staff: { name: cut(q.staff && q.staff.name, 40), phone: cut(q.staff && q.staff.phone, 40) },
-    vat: VATS.includes(q.vat) ? q.vat : VATS[0],
+    vat: VATS.includes(q.vat) ? q.vat : VATS[0], job: { id: cut(q.job && q.job.id, 80), text: lines(q.job && q.job.text, 2000) },
     items: (Array.isArray(q.items) ? q.items : []).slice(0, MAX_ITEMS).map((x) => ({
       ref: cut(x && x.ref, 80), name: cut(x && x.name, 120), spec: cut(x && x.spec, 160), qty: num(x && x.qty, 9999),
       price: x == null || x.price == null || x.price === '' ? null : num(x.price, 999999999), photo: cut(x && x.photo, 80) || null,

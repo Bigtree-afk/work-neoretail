@@ -25,7 +25,7 @@ const mk = (products = true) => {
     const add = (id, name, kind, more) => db.raw.prepare('INSERT INTO products VALUES (?, ?, 1, 1)').run(id, JSON.stringify({ id, name, spec: '', category: 'POS', photo: kind && { key: KEY(id), kind, page: 'https://shop.invalid/x', src: 'https://shop.invalid/y.jpg' }, cost: COST, ...more }));
     add('ec-1', '지어낸 포스', '공식', { sale: 900000 }); add('ec-2', '지어낸 단말기', '웹에서 찾음'); add('ec-3', '지어낸 서버', '직접 찍음'); add('ec-4', '안 쓰는 장비', '공식', { use: '안 씀' });
   }
-  return { JOBS_DB: db, AUTH_SECRET: 'test', NEO_FILES: { async get(k) { return { body: 'JPG:' + k }; } },
+  return { JOBS_DB: db, AUTH_SECRET: 'test', PRODUCT_PHOTOS: { async get(k) { return { body: 'JPG:' + k }; } },
     STORES_KV: { async get(k, t) { const v = k === 'equipment_catalog' ? JSON.stringify({ items: [{ id: 'eq-1', category: 'POS', name: '지어낸 키오스크', costPrice: COST, salePrice: 1800000 }, { id: 'eq-2', category: 'POS', name: '값 없는 장비', costPrice: COST, salePrice: 0 }] }) : null; return t === 'json' ? JSON.parse(v) : v; } } };
 };
 const STAFF = 'staff@example.com', ADMIN = 'zoolex@gmail.com';
@@ -138,5 +138,16 @@ await t('회사와 양식은 관리자만 고치고, 계약서 값은 링크에 
   const a = await post(env, { op: 'save', quote: Q() }), k = (await post(env, { op: 'link', id: a.quote.id, version: 1 })).link.token;
   await post(env, { op: 'contract', id: a.quote.id, contract: { tpl: '시험 계약서', values: { 갑_핸드폰: '비밀번호칸' } } });
   const r = await get(env, '?id=' + a.quote.id); assert.equal(r.contract.values.갑_핸드폰, '비밀번호칸'); assert.equal(r.link.stale, false); assert.ok(!(await view(env, { t: k })).t.includes('비밀번호칸'));
+});
+await t('메신저 업무: 번호가 견적에 남고, 그 번호로 지금 상태를 읽는다', async () => {
+  const env = mk(), J = { id: 'talk-77', text: '포스 두 대 견적 부탁' }, of = async (id = 'talk-77', who = STAFF) => get(env, '?job=' + id, who);
+  assert.deepEqual((await of()).quotes, []); assert.equal((await of('talk-77', null)).s, 401);
+  const a = await post(env, { op: 'save', quote: Q({ job: J }) }), id = a.quote.id; assert.deepEqual(a.quote.job, J); await post(env, { op: 'save', quote: Q() });
+  let r = (await of()).quotes; assert.equal(r.length, 1); assert.equal(r[0].state, '작성 중'); assert.equal(r[0].open, '/m/quote/#id=' + id); assert.equal(r[0].total, 2090000);
+  const k = (await post(env, { op: 'link', id, version: 1 })).link.token; assert.equal((await of()).quotes[0].state, '링크 만듦'); const v = await view(env, { t: k }); assert.ok(!v.t.includes('talk-77') && !v.t.includes('부탁'));
+  const s = await post(env, { op: 'sent', id, how: 'link' }); assert.equal(s.version, 1); r = (await of()).quotes[0]; assert.equal(r.state, '보냄'); assert.equal(r.sent_how, 'link'); assert.ok(r.sent_at > 0);
+  await post(env, { op: 'contract', id, contract: { tpl: '시험', values: {} } }); assert.equal((await of()).quotes[0].state, '계약서 작성');
+  const o = await post(env, { op: 'save', quote: Q({ job: { id: 'talk-78' }, date: '2020-01-01', valid: '2020-01-16' }) }); assert.equal((await of('talk-78')).quotes[0].state, '기간 지남');
+  await post(env, { op: 'remove', id: o.quote.id }); assert.deepEqual((await of('talk-78')).quotes, []);
 });
 console.log(n + '개 통과');
