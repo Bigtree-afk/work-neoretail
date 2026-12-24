@@ -204,7 +204,7 @@ const OPS = {
     if (m.state === 'job') throw new RegError('already', '이미 업무로 등록된 글이에요', 409);
     const r = await runQwen(ctx.env, { feature: 'talk-read', maxTokens: 200, temperature: 0, timeoutMs: 25000, messages: [{ role: 'system', content: aiPrompt(me.staff) }, { role: 'user', content: '[' + ROOMS[m.room] + ' 방] ' + forAi(m.text) }] });
     if (!r.ok) return json({ ok: false, reason: r.reason, message: r.message });
-    const a = readAi(r.text, me.staff); if (!a) return json({ ok: false, reason: 'unclear', message: 'Qwen이 이 글을 분류하지 못했어요' });
+    const a = readAi(r.text, me.staff, m.text); if (!a) return json({ ok: false, reason: 'unclear', message: 'Qwen이 이 글을 분류하지 못했어요' });
     if (a.t !== 'work') await db.batch(markStmts(db, m, a.t === 'change' ? { state: 'change', note: a.store, by: 'Qwen' } : { state: 'chat', by: 'Qwen' }));
     return json({ ok: true, read: a, text: m.text });
   },

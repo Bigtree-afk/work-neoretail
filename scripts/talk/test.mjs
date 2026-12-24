@@ -313,6 +313,7 @@ await t('Qwen: 업무가 아니면 표시만 하고, 상한에 닿거나 답이 
   for (const [ans, state] of [[{ t: 'chat' }, 'chat'], [{ t: 'change', store: '노을마트' }, 'change']]) { const { env } = AI(ans), m = await send(env, say({ text: '노을마트 두 개로 바꿔 주세요' })); await send(env, { op: 'ai', id: m.id }); const k = (await get(env, '?room=all')).msgs[0].mark; assert.equal(k.state, state); assert.equal(((await get(env)).rooms[0].left), state === 'change' ? 1 : 0); assert.equal(count(env), 0); }
   for (const [ans, o, why] of [['모르겠어요', {}, 'unclear'], [{ t: 'work', big: 'constructor' }, {}, 'unclear'], [work, { AI_DAILY_NEURONS: '10' }, 'site_limit'], [work, { AI: undefined }, 'off']]) { const { env } = AI(ans, o), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, { op: 'ai', id: m.id }); assert.deepEqual([r.ok, r.reason], [false, why]); assert.equal((await get(env)).rooms[0].left, 1); }
 });
+await t('Qwen 이 비용을 이상하게 답하면 글에 적힌 말로 정함', () => { const f = (cost, text) => C.readAi(JSON.stringify({ ...work, cost }), [], text).cost; assert.deepEqual([f('cost', '2박스 무상'), f('', '선불인지 후불인지'), f('postpaid', '무상'), f('cost', '')], ['support', '', 'postpaid', '']); });
 await t('글에 적힌 매장 이름은 하나로 뚜렷할 때만 고름', async () => {
   const l = ['노을마트', '노을마트 별빛점', '(주)푸른들', '별마루', '별마루'].map((name, i) => ({ id: 'S' + i, name, aliases: i === 2 ? ['들마트'] : [] })), f = (q) => (C.sureStore(l, q) || {}).id;
   assert.deepEqual(['노을 마트', '별빛점', '푸른들', '들마트', '별마루', '노을', '없는집', ''].map(f), ['S0', 'S1', 'S2', 'S2', undefined, undefined, undefined, undefined]);

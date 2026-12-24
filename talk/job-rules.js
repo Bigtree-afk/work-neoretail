@@ -372,7 +372,9 @@ staff: 글에서 일을 맡긴 직원. ${(staff || []).join(', ')} 중에서만.
 }
 const AI_ITEM = { pos: '소모품/POS용지', card: '소모품/단말용지', price: '소모품/가격라벨', tag: '소모품/프라이스텍', scale: '소모품/저울라벨', etc: '소모품/기타' };
 /** AI 의 답에서 아는 값만 남긴다. 읽을 수 없으면 null */
-export function readAi(answer, staff) {
+export function readAi(answer, staff, text = '') {
+  // 비용을 이상하게 답할 때가 있다 → 글에 한 가지만 적혀 있으면 그 말로 정한다
+  const said = [['support', /무상/], ['prepaid', /선불/], ['postpaid', /후불/]].filter(([, r]) => r.test(text)).map(([k]) => k);
   let a; try { a = JSON.parse(String(answer).slice(String(answer).indexOf('{'), String(answer).lastIndexOf('}') + 1)); } catch (_) { return null; }
   if (!a || !['work', 'change', 'chat'].includes(a.t)) return null;
   const list = (l, n) => [...new Set((Array.isArray(l) ? l : []).map((x) => str(typeof x === 'string' ? x : '', 60)).filter(Boolean))].slice(0, n);
@@ -383,7 +385,7 @@ export function readAi(answer, staff) {
   if (a.big === 'supplies' && !items.length) items = [AI_ITEM[{ pos: 'pos', card: 'card', label: 'price' }[a.sub] || 'etc']];
   return {
     t: 'work', kind: a.big, sub: Object.hasOwn(BIG[a.big].subs, String(a.sub)) ? a.sub : '', store, items: a.big === 'supplies' ? items : [], equip: list(a.equip, 8),
-    todo: cleanTodo(a.todo), cost: Object.hasOwn(COST, String(a.cost)) ? a.cost : '', urgency: a.big === 'as' && (a.urgent === 'now' || a.urgent === 'today') ? a.urgent : '',
+    todo: cleanTodo(a.todo), cost: Object.hasOwn(COST, String(a.cost)) ? a.cost : said.length === 1 ? said[0] : '', urgency: a.big === 'as' && (a.urgent === 'now' || a.urgent === 'today') ? a.urgent : '',
     assignee: (staff || []).includes(a.staff) ? a.staff : '',
   };
 }
