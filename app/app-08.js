@@ -835,7 +835,6 @@
   /* ══════════════════════════════════════════════
      페이지 로드 초기화
   ══════════════════════════════════════════════ */
-  renderQuote();
   updateNavAuth();
   populateStoreNameList();
   hydrateSavedJobs();

@@ -1,0 +1,4 @@
+/* work PC 의 app.css 가 없는 화면(모바일)에서 쓰는 단추와 상자 */
+.qt .card{background:#fff;border:1px solid #E5E7EB;border-radius:10px}
+.qt .btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 14px;border-radius:8px;border:1px solid transparent;font:inherit;font-weight:700;cursor:pointer}
+.qt .btn-sm{min-height:40px;padding:6px 12px}.qt .btn-primary{background:#2563EB;color:#fff}.qt .btn-outline{background:#fff;color:#1F2937;border-color:#D1D5DB}
