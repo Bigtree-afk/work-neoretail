@@ -16,7 +16,7 @@
  * 원가는 견적 어디에도 담지 않는다 (cleanQuote 가 모르는 칸을 버린다).
  */
 export const VATS = ['별도', '포함'];
-export const MAX_ITEMS = 60, VALID_DAYS = 15;   // 유효기간은 견적일부터 15일이 기본
+export const MAX_ITEMS = 150, VALID_DAYS = 15;   // 유효기간은 견적일부터 15일이 기본
 /** 고객에게 내보내도 되는 사진: 우리가 찍은 것, 제조사 사진(공식), 직원이 써도 된다고 확인한 것(ok). 직원이 안 된다고 한 제조사 사진과 나머지는 직원 화면에만 보인다
  *  제조사 사진은 2026-12-24 대표가 허락을 직접 받기로 하고 먼저 쓰기로 했다 */
 export const photoOut = (p) => !!p && (p.kind === '직접 찍음' || p.ok === true || (p.kind === '공식' && p.ok !== false));

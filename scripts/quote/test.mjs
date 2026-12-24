@@ -182,7 +182,8 @@ await t('쭉 적은 글: 수량과 가격을 읽고, 목록에 있는 것만 넣
 await t('포스 2대 구성: 서버 1, 클라이언트 1, 나머지 세트 2씩, 다른 장비는 0', () => {
   const k = Object.fromEntries(L.KIT.map(([a, f]) => [a, f(2)])); for (const [a, b] of [['서버', 1], ['클라이언트', 1], ['포스 키보드', 2], ['영수증 프린터', 2], ['듀얼 모니터', 2], ['핸드 스캐너', 2], ['360도 스캐너', 0], ['라벨 프린터', 0], ['핸디 터미널', 0]]) assert.equal(k[a], b, a);
   const c = (s, u) => { const r = L.choices(s, u, CAT); return r.item || r.cands; }; assert.equal(c('클라이언트'), 'c1'); assert.equal(c('클라이언트', true), 'c2'); assert.deepEqual(c('포스 키보드'), ['k1', 'k2']); assert.equal(c('360도 스캐너'), 'g1'); assert.deepEqual(c('돈통', true), []);
-  assert.equal(L.slotOf(L.hear('스캐너 하나', CAT).lines[0].w), '핸드 스캐너'); assert.equal(L.tidy('신)지어낸 허브(GNM000000001)'), '지어낸 허브');
+  for (const [s, want] of [['스캐너', '핸드 스캐너'], ['무선 핸드스캐너', '무선 핸드 스캐너'], ['주방프린터', '주방 프린터'], ['모니터', '모니터'], ['사무실 모니터', '사무실 모니터'], ['키보드다이', '키보드 다이'], ['돈통내피', '돈통 내피'], ['핸디 거치대', '핸디 터미널 거치대'], ['차단줄', '포스다이 차단줄'], ['번호등', '포스다이 번호등'], ['사무실 pc', '사무실 PC'], ['가격표', '프라이스텍']]) assert.equal(L.slotOf(L.hear(s + ' 하나', CAT).lines[0].w), want, s);
+  assert.equal(new Set(L.KIT.map(([k]) => k)).size, L.KIT.length); assert.ok(L.KIT.length + 60 < C.MAX_ITEMS); assert.equal(L.tidy('신)지어낸 허브(GNM000000001)'), '지어낸 허브');
 });
 await t('고른 상품을 기억하고, 자주 고른 것이 먼저다', async () => {
   const env = mk(); for (const ref of ['a', 'b', 'b']) assert.equal((await post(env, { op: 'word', w: '돈통', ref })).s, 200); assert.equal((await post(env, { op: 'word', w: '', ref: 'a' })).s, 400);

@@ -10,7 +10,7 @@
 import { FROM_KEYS, blankQuote, cleanQuote, live, missing, noPrice, priceKey, publicDoc, addDays, dayText, today, totals, won, VALID_DAYS } from './core.js';
 import { drawPages, fileName, pdfFile, toImage } from './pdf.js';
 import { docFile, fill, fromQuote, holds, parseTemplate, readTerms, valuesOf } from './contract.js';
-import { KIT, choices, hear, placeOf, slotOf, tidy } from './listen.js';
+import { JOBS, KIT, KIT_GROUPS, choices, hear, placeOf, slotOf, tidy } from './listen.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const FROM_LABEL = { name: '상호', ceo: '대표', biz: '사업자번호', address: '주소', phone: '전화', account: '입금 계좌' };
@@ -53,7 +53,7 @@ export async function mountQuotes(el, host) {
       let x = S.q.items.find((y) => y.kind === kind); const body = kind === '서버' || kind === '클라이언트';
       if (x) x.qty = f(n); else { x = line(kind, f(n), used && body); S.q.items.push(x); }
       if (body && price != null) { info(x).said = true; x.price = price; x.free = !price; }
-      seek(x);
+      seek(x); if (!x.name && JOBS.has(kind)) x.name = kind;
     }
   }
   function takeHeard(text) {
@@ -189,11 +189,17 @@ export async function mountQuotes(el, host) {
   const redraw = () => { const b = $('.qt-pre'); if (b) b.outerHTML = presetHtml(); };
   const keepUndo = (text = '') => { S.undo = { items: structuredClone(S.q.items), vat: S.q.vat, to: { ...S.q.to }, storeId: S.q.storeId, memo: S.q.memo, text }; };
   function laid(msg) { S.heard = msg; S.laid = true; S.dirty = true; S.preset = null; S.pick = live(S.q).find((x) => !x.name) || null; draw(); }
+  /** 수량 0 인 줄을 구성표의 묶음대로 보여 준다 */
+  function zeros(off) {
+    const cell = ([x, i]) => `<label>${esc(x.kind || x.name || '이름 없는 줄')}<input data-z="${i}" inputmode="numeric" value="0"></label>`, left = new Set(off);
+    const part = (title, l) => { l.forEach((r) => left.delete(r)); return l.length ? `<section><h4>${esc(title)}</h4><div>${l.map(cell).join('')}</div></section>` : ''; };
+    return KIT_GROUPS.map(([g, kinds]) => part(g, kinds.flatMap((k) => off.filter(([x]) => x.kind === k)))).join('') + part('그 밖', [...left]);
+  }
   function rows() {
     const box = $('#qtRows'); if (!box) return;
     const all = S.q.items.map((x, i) => [x, i]), on = all.filter(([x]) => x.qty > 0), off = all.filter(([x]) => !(x.qty > 0));
     box.innerHTML = (on.map(([x, i], k) => rowHtml(x, i, k)).join('') || '<p class="qt-none">위에 쭉 적거나, 장비를 검색해 넣어 주세요</p>')
-      + (off.length ? `<div class="qt-zero"><b>수량이 0이라 견적서에서 빠져요. 필요한 것만 수량을 적어 주세요</b><div>${off.map(([x, i]) => `<label>${esc(x.kind || x.name || '이름 없는 줄')}<input data-z="${i}" inputmode="numeric" value="0"></label>`).join('')}</div>
+      + (off.length ? `<div class="qt-zero"><b>수량이 0이라 견적서에서 빠져요. 필요한 것만 수량을 적어 주세요</b>${zeros(off)}
         ${off.some(([x]) => !x.kind || x.name) ? '' : '<button class="btn btn-outline btn-sm" data-do="nozero">빠진 줄 지우기</button>'}</div>` : '');
     thumbs(box);
   }
