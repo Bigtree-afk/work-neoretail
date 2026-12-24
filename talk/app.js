@@ -2,10 +2,10 @@
  * 💬 업무 메신저 (2026-12-23) — 대화방, 알림, 설치, 로그인
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
-import { ROOMS, sureStore, worthReading } from './job-rules.js';
+import { ROOMS, stageOf, sureStore, titleOf, worthReading } from './job-rules.js';
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
-import { readMsg, reading, why } from './read.js';
+import { choices, linkTo, picking, readMsg, reading, why } from './read.js';
 import { docDirty, docsUI, forgetDocs, loadDocs, openDoc, setCount } from './docs.js';
 import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
@@ -94,6 +94,7 @@ function msgHtml(m, who) {
     + tools(m);
   return `<div class="msg${m.mine ? ' me' : ''}">${who && !m.mine ? `<b class="au">${esc(m.author || 'work')}</b>` : ''}<div class="ln">${body}${tm}</div></div>`;
 }
+const whyOf = (m) => (why.has(m.id) ? `<small class="why">${esc(why.get(m.id))}</small>` : '');
 /** 글 아래: 업무로 등록했는지와 할 수 있는 일 */
 function tools(m) {
   if (!m.id || m.state) return '';
@@ -101,12 +102,15 @@ function tools(m) {
   const box = (tag, ...l) => (tag || l.some(Boolean) ? `<span class="tools">${tag}${l.join('')}</span>` : '');
   if (m.room === IDEA_ROOM || !m.text) return box('', del);
   if (reading.has(m.id)) return box('<span class="tag">Qwen이 읽는 중</span>');
-  if (k && k.state === 'job') { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">등록됨${j ? ' · ' + esc(j.storeName) : ''}</button>`, del); }
+  if (k && k.state === 'job') { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${j && j.aiCheck ? 'AI 등록 완료' : '등록됨'}${j ? ' · ' + esc(j.storeName) : ''}</button>`, del); }
+  if (k && (k.state === 'step' || k.state === 'end')) { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${k.state === 'end' ? 'AI 처리 완료' : 'AI 진행 기록 완료'}${j ? ' · ' + esc(j.storeName) : ''}</button>${k.note ? `<button type="button" class="tag y" data-open="${esc(k.jobId)}">아직 완료 전</button>` : ''}`, b('undo', '잘못 연결됨')) + (k.note ? `<small class="why">${esc(k.note)}</small>` : '') + whyOf(m); }
+  if (k && k.state === 'pick') { const l = picking.get(m.id); return box('<span class="tag y">어느 업무인지 골라 주세요</span>', b('pick', picking.has(m.id) ? '접기' : '업무 고르기'), b('make', '새 업무로 등록'), b('chat', '업무 아님'), del)
+    + (l ? `<div class="pk">${l.map((j) => `<button type="button" class="mini" data-m="link" data-id="${m.id}" data-job="${esc(j.id)}">${esc([j.storeName, titleOf(j), stageOf(j)].join(' · '))}</button>`).join('') || '<small>진행 중인 업무가 없어요. 새 업무로 등록해 주세요.</small>'}</div>` : '') + whyOf(m); }
   if (k && k.state === 'change') return box('<span class="tag y">등록된 업무를 바꾸는 글</span>', b('findjob', '업무 찾기'), b('done', '반영했어요'), b('make', '새 업무로 등록'), del);
   if (k && k.state === 'done') return box('<span class="tag g">반영함</span>', del);
   if (k || m.at < marksFrom) return box('', b('make', '업무로 만들기'), del);
   if (!m.mine && Date.now() - m.at < FRESH) return box('<span class="tag">확인 중</span>');
-  return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'Qwen으로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + (why.has(m.id) ? `<small class="why">${esc(why.get(m.id))}</small>` : '');
+  return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'Qwen으로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + whyOf(m);
 }
 const FRESH = 30e3;   // 쓴 사람의 화면이 Qwen 에게 읽히는 동안
 const redraw = () => drawMsgs(true);
@@ -149,7 +153,7 @@ function sync() {
       last = r.last; r.jobs.forEach(putJob); const hit = new Set(); let paper = false;
       for (const m of r.msgs) {
         const b = msgs[m.room];
-        if (m.kind === 'mark') { const k = JSON.parse(m.text); if (k.doc) { paper = true; continue; } const x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k; hit.add(m.room); continue; }
+        if (m.kind === 'mark') { const k = JSON.parse(m.text); if (k.doc) { paper = true; continue; } const x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k.state ? k : undefined; hit.add(m.room); continue; }
         if (m.kind === 'gone') { if (b) b.list = b.list.filter((x) => String(x.id) !== m.text); hit.add(m.room); continue; }
         if (b && !b.list.some((x) => x.id === m.id)) { b.list = b.list.filter((x) => x.sentId !== m.id); b.list.push(m); }
         if (m.kind === 'text' && !m.mine) setTimeout(redraw, FRESH + 500);
@@ -238,6 +242,8 @@ document.addEventListener('click', async (e) => {
     if (m === 'older') older(); else if (m === 'retry') older(true);
     else if (m === 'again') push(x); else if (m === 'drop') { l.list.splice(l.list.indexOf(x), 1); drawMsgs(true); } else if (m === 'make') startNew({ kind: kindFor(room), text: x.text, msgId: x.id });
     else if (m === 'ai') readMsg(x, redraw).then(sync).catch(() => {});
+    else if (m === 'pick') choices(x, redraw);
+    else if (m === 'link' || m === 'undo') { b.disabled = true; linkTo(m === 'link' ? 'report' : 'undo', x.id, b.dataset.job).then(sync).then(redraw).catch(redraw); }
     else if (m === 'findjob') { const s = sureStore(S.stores || [], x.mark.note); if (s) findStore(s); else go('find'); }
     else if (m === 'chat' || m === 'done') { b.disabled = true; try { await post({ op: 'mark', id: x.id, state: m }); await sync(); } catch (err) { b.disabled = false; b.textContent = err.message; } }
     else if (m === 'del') { b.disabled = true; try { await post({ op: 'del', id: x.id }); await sync(); } catch (err) { b.disabled = false; b.textContent = err.message; } }

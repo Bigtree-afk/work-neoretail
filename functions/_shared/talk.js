@@ -37,7 +37,8 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS talk_tries (at INTEGER NOT NULL, who TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS talk_confirms (hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, asked_by TEXT NOT NULL, asked_email TEXT NOT NULL, created_at INTEGER NOT NULL,
      expires INTEGER NOT NULL, photos INTEGER NOT NULL DEFAULT 0, done_at INTEGER, done_by TEXT, done_req TEXT)`,
-  // 글마다 업무로 등록했는지. state: job 등록됨 · chat 업무 아님 · change 등록된 업무의 변경(아직 반영 전) · done 반영함.
+  // 글마다 업무로 등록했는지. state: job 등록됨 · chat 업무 아님 · change 등록된 업무의 변경(아직 반영 전) · done 반영함
+  //   · pick 진행·완료 보고인데 어느 업무인지 모름(note 는 읽은 내용) · step 보고를 업무에 적음(note 는 끝내지 못한 까닭) · end 보고로 업무를 완료함.
   // 줄이 없으면 "아직 등록 안 됨". 이 기능을 켜기 전의 글은 표시하지 않는다 (marks_from)
   `CREATE TABLE IF NOT EXISTS talk_marks (msg_id INTEGER PRIMARY KEY, state TEXT NOT NULL, job_id TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL, at INTEGER NOT NULL)`,
   `INSERT INTO talk_state (k, v) VALUES ('marks_from', CAST(strftime('%s', 'now') AS INTEGER) * 1000) ON CONFLICT(k) DO NOTHING`,
@@ -136,10 +137,10 @@ export async function actOnJob(db, p, who, email, extra, at) {
     const res = await db.batch([
       db.prepare(`UPDATE jobs SET data = ?1, mtime = ?2, version = version + 1, saved_at = ?3 WHERE id = ?4 AND version = ?5 RETURNING version`)
         .bind(data, r.job.updatedAt, now, id, cur.version),
-      msgStmt(db, { rid: p.rid, room, kind: 'step', email, author: who, text: added.text, jobId: id, photos: (added.attachments || []).map((a) => a.key), at: now }, { id, data }),
+      ...(p.quiet ? [] : [msgStmt(db, { rid: p.rid, room, kind: 'step', email, author: who, text: added.text, jobId: id, photos: (added.attachments || []).map((a) => a.key), at: now }, { id, data })]),
       ...(extra ? extra(r.job, data) : []),
     ]);
-    if ((res[0].results || []).length) return { job: r.job, dup: false, text: added.text, room, msgId: ((res[1].results || [])[0] || {}).id };
+    if ((res[0].results || []).length) return { job: r.job, dup: false, text: added.text, room, msgId: p.quiet ? 0 : ((res[1].results || [])[0] || {}).id };
     await new Promise((ok) => setTimeout(ok, 15 + Math.random() * 40 * (i + 1)));   // 다른 사람이 먼저 저장함 → 다시 읽는다
   }
   throw new RegError('busy', '여러 명이 함께 저장하고 있어요. 다시 눌러 주세요', 503);

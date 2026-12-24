@@ -377,6 +377,40 @@ await t('알림: 쓴 사람 빼고, 끈 방은 빼되 담당은 받고, 지운 �
   await send(env, { op: 'mute', room: 'as', on: true }, 'b@example.com'); assert.equal(await notify(env, 'on', o, net), 0); assert.equal(await notify(env, 'on', { ...o, must: ['b@example.com'] }, net), 1); assert.deepEqual(hit, ['b1']);   // 410 이었던 b2 는 지워짐
   assert.equal(await notify(env, 'admin', { ...o, must: ['b@example.com'] }, net), 0); assert.equal(await sendPush({ endpoint: 'https://evil.invalid/' }, {}, {}, net), 'gone');
 });
+// ── 보고 글을 업무에 적기 ──
+const said = async (ans, make, text, o = {}) => { const { env } = AI(ans), j = (await send(env, make)).jobs[0], m = await send(env, say({ text, ...o })), r = await send(env, { op: 'ai', id: m.id }); return { env, j, m, r, mark: async () => (await get(env, '?room=all')).msgs.find((x) => x.id === m.id).mark, rep: (e) => send(env, { op: 'report', id: m.id, jobId: j.id }, e) }; };
+await t('AI 보고: 완료 글이면 업무가 끝나고, 쓴 사람으로 남고, 두 번 적히지 않음', async () => {
+  const x = await said({ t: 'done', big: 'as', store: '노을마트' }, AS(), '노을마트 케이블 바꿔서 해결했어요 무상입니다'); assert.deepEqual([x.r.read.kind, x.r.read.outcome, (await x.mark()).state], ['as', 'free', 'pick']); assert.equal((await get(x.env)).rooms[0].left, 1);
+  const rs = await Promise.all([x.rep('b@example.com'), x.rep('b@example.com')]); assert.deepEqual(rs.map((r) => r.s).sort(), [200, 409]); const j = JSON.parse(rowOf(x.env, x.j.id).data), e = j.thread.at(-1);
+  assert.deepEqual([j.completed, j.status, j.completedBy, j.asOutcome, j.thread.length, e.author, e.ai], [true, '완료', '한바다', 'free', 2, '한바다', true]); assert.match(e.text, /케이블 바꿔서/); assert.equal((await x.mark()).state, 'end'); assert.equal((await get(x.env)).rooms[0].left, 0); assert.equal((await get(x.env, '?room=as')).msgs.length, 1);
+  assert.equal((await send(x.env, { op: 'mark', id: x.m.id, state: 'chat' })).error, 'already'); assert.equal((await send(x.env, { op: 'ai', id: x.m.id })).error, 'already');
+  const u = await send(x.env, { op: 'undo', id: x.m.id }); assert.deepEqual([u.job.completed, u.job.status, u.job.asOutcome, u.job.completedAt, C.isDone(u.job)], [false, x.j.status, undefined, undefined, false]); assert.equal(await x.mark(), undefined); assert.equal((await get(x.env)).rooms[0].left, 1); assert.equal((await send(x.env, { op: 'undo', id: x.m.id })).s, 410);
+  await send(x.env, { op: 'ai', id: x.m.id }); assert.equal((await x.rep()).job.completed, true);
+});
+await t('AI 보고: 아직 끝낼 수 없으면 기록만 남기고 까닭을 알려 줌', async () => {
+  const a = await said({ t: 'done', big: 'as', store: '' }, AS(), '노을마트 처리 완료했습니다'), r = await a.rep(); assert.deepEqual([r.job.completed, r.job.thread.at(-1).text], [false, '노을마트 처리 완료했습니다']); assert.match(r.left, /무상 AS/); const k = await a.mark(); assert.deepEqual([k.state, k.note], ['step', r.left]);
+  const b = await said({ t: 'done', big: 'supplies', store: '' }, SUP({ mode: 'prepaid' }), '용지 보냈고 끝났습니다'); assert.match((await b.rep()).left, /입금/);
+  const c = await said({ t: 'done', big: 'supplies', store: '', by: 'parcel' }, SUP(), '용지 택배로 보내고 완료'); const d = (await c.rep()).job; assert.deepEqual([d.completed, d.shipHow, d.shipDate], [true, '택배', C.kstDay(Date.now())]);
+});
+await t('AI 보고: 소모품은 보냈다는 글이면 끝남', async () => {
+  const x = await said({ t: 'step', big: 'supplies', store: '', act: 'ship', by: 'parcel' }, SUP(), '용지 택배 발송했습니다'), j = (await x.rep()).job; assert.deepEqual([j.completed, j.shipHow, (await x.mark()).state], [true, '택배', 'end']);
+});
+await t('AI 보고: 입금·출고·담당·추가 작업은 그 단계로, 맞지 않으면 메모로', async () => {
+  const D1 = { op: 'create', kind: 'sale', sub: 'add', store: S, equip: [{ name: '포스', qty: '1' }], sendBy: 'parcel', todo: ['ship'], cost: 'prepaid', mode: 'prepaid' };
+  const step = async (a, make, f) => { const x = await said({ t: 'step', store: '', ...a }, make, '보고합니다'); return [f((await x.rep()).job), x]; };
+  assert.equal((await step({ act: 'deposit' }, { ...D1, rid: rid() }, (j) => j.depositConfirmedBy))[0], '한바다'); assert.equal((await step({ act: 'ship' }, { ...D1, rid: rid() }, (j) => j.shipHow))[0], '택배'); assert.equal((await step({ act: 'more' }, AS(), C.stageOf))[0], '추가 작업 필요');
+  assert.deepEqual((await step({ act: 'deposit' }, AS(), (j) => [j.thread.at(-1).text, j.depositConfirmedBy]))[0], ['보고합니다', undefined]); assert.deepEqual((await step({ act: 'constructor' }, AS(), (j) => [j.thread.at(-1).text, C.stageOf(j)]))[0], ['보고합니다', '처리 중']);
+  const [w, x] = await step({ act: 'assign', staff: '오솔길' }, AS({ assignee: '윤슬' }), C.whoOf); assert.equal(w, '오솔길'); assert.equal(C.whoOf((await send(x.env, { op: 'undo', id: x.m.id })).job), '윤슬');
+  const [, y] = await step({ act: 'ship' }, { ...D1, rid: rid() }, () => 0); await send(y.env, act(y.j, 'note', { text: '확인' })); await send(y.env, { op: 'confirm', rid: rid(), jobId: y.j.id, to: '' }); assert.equal((await send(y.env, { op: 'undo', id: y.m.id })).error, 'later');
+});
+await t('AI 보고: 업무가 하나로 뚜렷할 때만 스스로 고르고, 직원 요청으로 AI 표시를 흉내 낼 수 없음', async () => {
+  const J = (id, kind, o) => ({ id, type: kind === 'as' ? 'AS 처리' : '소모품/POS용지', ...o }), f = (l, kind = '') => (C.sureJob(l, { kind }) || {}).id, a = J(1, 'as'), b = J(2, 'supplies'), d = J(3, 'as', { completed: true, status: '완료' });
+  assert.deepEqual([f([a, b], 'as'), f([a, b]), f([a, d]), f([a, J(4, 'as')], 'as'), f([b], 'as'), f([d]), f([])], [1, undefined, 1, undefined, 2, undefined, undefined]);
+  const env = mk(), j = (await send(env, AS())).jobs[0], r = await send(env, act(j, 'note', { text: '가', ai: true, msgId: 1, quiet: true })); assert.equal(r.job.thread.at(-1).ai, undefined); assert.equal((await get(env, '?room=as')).msgs.length, 2); assert.equal((await send(env, act(j, 'undo', { msgId: 1 }))).s, 400); assert.equal((await send(env, { op: 'report', id: 999, jobId: j.id })).s, 410);
+});
+await t('Qwen 등록은 다른 사람이 눌러도 글을 쓴 사람이 등록한 것으로 남음', async () => {
+  const { env } = AI(work), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, SUP({ ai: true, msgId: m.id }), 'b@example.com'); assert.equal(r.jobs[0].createdBy, '한바다'); assert.equal((await get(env, '?room=supplies')).msgs[0].author, '한바다');
+});
 // ── 전자결재 (테스트 메신저) ──
 const docs = async (env, body, email = 'a@example.com') => {
   const c = { env, waitUntil, data: { nsUser: { email } }, request: new Request('https://t.invalid/api/talk/docs', body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) };

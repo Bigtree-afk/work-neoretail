@@ -146,7 +146,7 @@ export function drawNew() {
   if (p) picker(p, '상호, 주소, 대표자, 사업자번호', (s) => { F.store = s; formErr = ''; if (!check) loadJobsOf(s); drawNew(); });
 }
 const savedBox = () => `<div class="saved" role="status">${esc(saved.jobs[0].storeName)} ${esc(saved.jobs.map(titleOf).join(', '))} 등록했어요.${saved.old ? '<div class="warn">처음 눌렀을 때의 내용으로 이미 저장돼 있었어요. 그 뒤에 고친 내용은 이어서 적어 주세요.</div>' : ''}<div class="acts"><button type="button" class="mini" data-open="${esc(saved.jobs[0].id)}">업무 열기</button><button type="button" class="mini" data-do="copy">LINE에 붙일 글 복사</button></div></div>`;
-const jobsAt = (s) => api('?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name)).then((r) => { r.jobs.forEach((j) => cache.set(j.id, j)); return r.jobs; });
+export const jobsAt = (s) => api('?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name)).then((r) => { r.jobs.forEach((j) => cache.set(j.id, j)); return r.jobs; });
 
 async function loadJobsOf(s) {
   const box = jobsOf = { id: s.id, jobs: null }; doneTab.new = false;
@@ -222,7 +222,7 @@ export function jobCard(j, at) {
     ${(full ? roots : roots.slice(0, 1)).map((r) => `<div class="tx">${esc(r.text || '')}</div>${full ? pics(r) : ''}`).join('') || `<div class="tx">${esc(j.asRequest || j.notes || '')}</div>`}
     ${full && j.contactPhone ? `<div class="wh">전화한 분 ${esc(j.contactName || '')} <a href="tel:${esc(String(j.contactPhone).replace(/[^\d+]/g, ''))}">${esc(j.contactPhone)}</a></div>` : ''}
     ${!full && roots.length > 1 ? `<div class="wh">요청 ${roots.length}개</div>` : ''}
-    ${show.length ? `<div class="log">${show.map((e) => `<div${e.byStore ? ' class="bs"' : ''}><i>${esc(e.ts)} ${esc(e.author || '')}</i>${esc(e.text || e.status)}${full ? pics(e) : ''}</div>`).join('')}</div>` : ''}
+    ${show.length ? `<div class="log">${show.map((e) => `<div${e.byStore ? ' class="bs"' : ''}><i>${esc(e.ts)} ${esc(e.author || '')}${e.ai ? ' · AI가 적음' : ''}</i>${esc(e.text || e.status)}${full ? pics(e) : ''}</div>`).join('')}</div>` : ''}
     ${needsCheck(j) ? `<div class="warn">Qwen이 글을 읽고 등록했어요. 매장, 업무 종류, 품목이 맞는지 보고 수량을 적어 주세요.<div class="acts"><button type="button" class="mini on" data-act="check" data-id="${esc(j.id)}">확인하기</button><button type="button" class="mini" data-act="drop" data-id="${esc(j.id)}" data-at="${at}">업무가 아니에요</button></div></div>` : ''}
     <div class="acts">${acts(j, at, on, done, k)}</div>${on ? actForm(j, k, th, roots) : ''}</article>`;
 }
