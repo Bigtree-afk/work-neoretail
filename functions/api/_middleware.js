@@ -24,6 +24,7 @@ const OPEN_ROUTES = new Set([
   'line-webhook',    // LINE 서버 → x-line-signature 서명 확인
   'line-parse-cron', // cron-worker / GitHub Actions → Bearer parseSecret 확인
   'install-ok',      // 매장 설치 확인 → 링크 번호(난수 160비트) 확인, 정해진 칸만 돌려줌
+  'quote-view',      // 고객 견적서 링크 → 링크 번호(난수 160비트) 확인, 고객용 내용만 돌려줌
   'whitelist',       // GET: 로그인 전엔 googleClientId 만 돌려줌 / POST: Bearer SYNC_SECRET 확인
 ]);
 

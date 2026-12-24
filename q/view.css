@@ -1,0 +1,23 @@
+/* 고객이 받는 견적서 화면 (/q/) */
+.qv{--ink:#0A1F3D;--sub:#4A5B73;--line:#DDE3EC;--cream:#F5F2EA;--gold:#B89968;max-width:720px;margin:0 auto;padding:0 20px calc(28px + env(safe-area-inset-bottom));font:16px/1.5 "Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);background:#fff;word-break:keep-all;overflow-wrap:anywhere}
+.qv *{box-sizing:border-box;margin:0}
+.qv h1{font-size:36px;line-height:1.15;color:#fff}
+.qv header{background:var(--ink);color:#fff;margin:0 -20px 24px;padding:calc(26px + env(safe-area-inset-top)) 20px 24px;border-bottom:4px solid var(--gold)}.qv header p{font-weight:700;margin-bottom:14px}.qv header small{display:block;margin-top:12px;color:#C9D2E0}
+.qv small,.qv dt{color:var(--sub);font-size:14px}
+.qv .to{font-size:23px;font-weight:700;line-height:1.35}
+.qv .sum{background:var(--cream);padding:18px;margin:18px 0 6px;display:flex;flex-wrap:wrap;gap:2px 14px;justify-content:space-between;align-items:baseline}
+.qv .sum b{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
+.qv ul{list-style:none;padding:0}
+.qv li{display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 14px;padding:14px 0;border-bottom:1px solid var(--line);align-items:center}
+.qv li.np{grid-template-columns:minmax(0,1fr)}
+.qv li .pic{width:84px;height:84px;display:flex;align-items:center;justify-content:center}
+.qv li img{max-width:100%;max-height:100%;object-fit:contain}
+.qv li b{display:block;font-size:17px;line-height:1.35}
+.qv li .p{display:flex;justify-content:space-between;gap:12px;margin-top:5px;font-variant-numeric:tabular-nums}.qv li .p strong{white-space:nowrap}
+.qv dl{margin:16px 0}.qv dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}.qv dd{text-align:right;font-variant-numeric:tabular-nums}
+.qv dl.tot div:last-child{font-weight:700;font-size:18px;border-top:1px solid var(--line);margin-top:6px;padding-top:10px}.qv dl.tot div:last-child dt{color:inherit;font-size:inherit}
+.qv h2{font-size:17px;margin:28px 0 8px}.qv h2::after{content:'';display:block;width:26px;height:2px;background:var(--gold);margin-top:6px}.qv .memo{white-space:pre-line}
+.qv dl.from div{justify-content:flex-start}.qv dl.from dt{width:84px;flex:none}.qv dl.from dd{text-align:left}
+.qv button{width:100%;min-height:54px;margin-top:18px;border:0;border-radius:8px;background:var(--ink);color:#fff;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer}.qv button:disabled{opacity:.6}
+.qv button:focus-visible{outline:3px solid #2563EB;outline-offset:2px}
+.qv .say{margin-top:8px;color:var(--sub);font-size:14px}.qv .err{padding:18px;background:var(--cream)}

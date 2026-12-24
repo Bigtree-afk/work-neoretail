@@ -648,6 +648,7 @@
     if (id === 'consult' && typeof hydrateConsult === 'function') {
       try { hydrateConsult('active'); } catch(e) {}
     }
+    if (id === 'quote' && typeof renderQuote === 'function') renderQuote();
     // 작업/일정 진입 시 캘린더 + Line 등록 대기 패널 갱신
     if ((id === 'jobs' || id === 'calendar') && typeof renderCalendar === 'function') {
       try { renderCalendar(); } catch(e) {}
