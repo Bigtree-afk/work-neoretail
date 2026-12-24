@@ -7,7 +7,8 @@
 .qv .to{font-size:23px;font-weight:700;line-height:1.35}
 .qv .sum{background:var(--cream);padding:18px;margin:18px 0 6px;display:flex;flex-wrap:wrap;gap:2px 14px;justify-content:space-between;align-items:baseline}
 .qv .sum b{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
-.qv ul{list-style:none;padding:0}
+.qv .mon{border:1px solid var(--line);padding:12px 18px;margin:0 0 8px;display:flex;justify-content:space-between;gap:14px;align-items:center}.qv .mon b{font-size:20px;white-space:nowrap}
+.qv ul{list-style:none;padding:0}.qv li.part{display:flex;justify-content:space-between;gap:12px;align-items:baseline;background:var(--cream);padding:9px 12px;margin-top:14px;border:0}.qv li.part b{font-size:15px}.qv li.part span{font-size:14px;color:var(--sub);white-space:nowrap}
 .qv li{display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 14px;padding:14px 0;border-bottom:1px solid var(--line);align-items:center}
 .qv li.np{grid-template-columns:minmax(0,1fr)}
 .qv li .pic{width:84px;height:84px;display:flex;align-items:center;justify-content:center}
