@@ -10,7 +10,7 @@
 import { jobsUseD1, mtimeMs } from './jobs-d1.js';
 import { loadWhitelist, isAllowed, ADMIN_EMAILS } from './auth.js';
 import { newVapid, sendPush } from './webpush.js';
-import { ROOMS, RegError, applyAction, isRid, kindOf, threadIdOf } from '../../talk/job-rules.js';
+import { RegError, applyAction, canShip, isRid, roomOf, threadIdOf } from '../../talk/job-rules.js';
 
 export const json = (obj, status = 200, extra) => new Response(JSON.stringify(obj), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(extra || {}) },
@@ -37,6 +37,10 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS talk_tries (at INTEGER NOT NULL, who TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS talk_confirms (hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, asked_by TEXT NOT NULL, asked_email TEXT NOT NULL, created_at INTEGER NOT NULL,
      expires INTEGER NOT NULL, photos INTEGER NOT NULL DEFAULT 0, done_at INTEGER, done_by TEXT, done_req TEXT)`,
+  // 글마다 업무로 등록했는지. state: job 등록됨 · chat 업무 아님 · change 등록된 업무의 변경(아직 반영 전) · done 반영함.
+  // 줄이 없으면 "아직 등록 안 됨". 이 기능을 켜기 전의 글은 표시하지 않는다 (marks_from)
+  `CREATE TABLE IF NOT EXISTS talk_marks (msg_id INTEGER PRIMARY KEY, state TEXT NOT NULL, job_id TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL, at INTEGER NOT NULL)`,
+  `INSERT INTO talk_state (k, v) VALUES ('marks_from', CAST(strftime('%s', 'now') AS INTEGER) * 1000) ON CONFLICT(k) DO NOTHING`,
 ];
 const ready = new WeakSet();
 export async function ensure(db) {
@@ -128,7 +132,7 @@ export async function actOnJob(db, p, who, email, extra, at) {
     // 저장된 시각보다 항상 뒤로 → 직원 PC 시계가 조금 빨라도 이 기록이 옛 것으로 밀리지 않는다
     r.job.updatedAt = Math.max(now, mtimeMs(job) + 1);
     const data = JSON.stringify(r.job), added = r.job.thread.find((e) => e.threadId === threadIdOf(p.rid));
-    const room = ROOMS[kindOf(r.job)] ? kindOf(r.job) : 'all';
+    const room = roomOf(r.job);
     const res = await db.batch([
       db.prepare(`UPDATE jobs SET data = ?1, mtime = ?2, version = version + 1, saved_at = ?3 WHERE id = ?4 AND version = ?5 RETURNING version`)
         .bind(data, r.job.updatedAt, now, id, cur.version),
@@ -147,7 +151,7 @@ export async function actOnJob(db, p, who, email, extra, at) {
  */
 export async function restoreInstalls(env, jobs) {
   if (talkMode(env) === 'off') return 0;
-  const db = env.JOBS_DB, ids = (Array.isArray(jobs) ? jobs : []).filter((j) => j && j.id && !j.installOkAt && kindOf(j) === 'equip').map((j) => String(j.id));
+  const db = env.JOBS_DB, ids = (Array.isArray(jobs) ? jobs : []).filter((j) => j && j.id && !j.installOkAt && canShip(j)).map((j) => String(j.id));
   if (!ids.length) return 0;
   await ensure(db);
   const lost = (await db.prepare(

@@ -7,15 +7,17 @@
  *   GET  /api/talk?storeId=&name=  그 매장의 업무    ·  ?recent=1 최근 업무  ·  ?job=<id> 업무 하나
  *   POST /api/talk { op, rid, … }
  *     create 업무 등록 · act 업무에 이어 적기 · say 글 쓰기 · del 내 글 지우기 · read 읽음
+ *     mark 글을 업무 아님·반영함으로 표시 · ai 글 하나를 Qwen 이 읽기 (등록은 화면이 매장을 맞춘 뒤 create 로 한다)
  *     sub/unsub 이 기기 알림 켜기·끄기 · mute 방 알림 끄기 · test 알림 시험 · pair 휴대폰 연결 번호 · confirm 설치 확인 링크 만들기
  *
  * 저장한 직원 이름은 로그인 계정에서 정한다. 글에 적힌 비밀번호는 저장하기 전에 가린다(line-text.js).
  * LINE 이나 문자로 보내는 것은 없다. 설치 확인 문자는 직원이 자기 휴대폰에서 보낸다.
  */
 import { maskSecrets } from '../_shared/line-text.js';
+import { runQwen } from '../_shared/qwen.js';
 import { okEndpoint, okKeys } from '../_shared/webpush.js';
 import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
-import { ROOMS, RegError, buildJobs, isPhotoKey, isRid, jobSort, kindOf, kstDay, storeKey, titleOf, whoOf } from '../../talk/job-rules.js';
+import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isPhotoKey, isRid, jobSort, kindOf, kstDay, readAi, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
 
 const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
 const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos, at FROM talk_messages`;
@@ -24,16 +26,37 @@ const roomUrl = (room, jobId) => '/talk/#' + (jobId ? 'job-' + jobId : 'room-' +
 
 async function withJobs(db, me, rows) {
   const msgs = rows.map(({ email, photos, ...m }) => ({ ...m, mine: email === me.email, photos: parse(photos) || [] }));
-  const ids = [...new Set(msgs.map((m) => m.jobId).filter(Boolean))];
+  const texts = msgs.filter((m) => m.kind === 'text').map((m) => m.id);
+  if (texts.length) {
+    const marks = new Map((await db.prepare(`SELECT msg_id, state, job_id AS jobId, note, by_name AS "by" FROM talk_marks WHERE msg_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(texts)).all()).results.map(({ msg_id, ...k }) => [msg_id, k]));
+    for (const m of msgs) if (marks.has(m.id)) m.mark = marks.get(m.id);
+  }
+  const ids = [...new Set(msgs.flatMap((m) => [m.jobId, m.mark && m.mark.jobId]).filter(Boolean))];
   const jobs = ids.length ? (await db.prepare(`SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)).all()).results.map((x) => parse(x.data)).filter(Boolean) : [];
   return { msgs, jobs };
 }
 async function unreadOf(db, email) {
   const r = await db.prepare(
     `SELECT m.room, count(*) AS n FROM talk_messages m LEFT JOIN talk_reads r ON r.email = ?1 AND r.room = m.room
-      WHERE m.id > COALESCE(r.last_id, 0) AND m.email <> ?1 AND m.kind <> 'gone' AND m.at > ?2 GROUP BY m.room`).bind(email, Date.now() - 30 * DAY).all();
+      WHERE m.id > COALESCE(r.last_id, 0) AND m.email <> ?1 AND m.kind NOT IN ('gone', 'mark') AND m.at > ?2 GROUP BY m.room`).bind(email, Date.now() - 30 * DAY).all();
   return Object.fromEntries((r.results || []).map((x) => [x.room, x.n]));
 }
+
+/** 아직 업무로 등록하지 않은 글 (사진만 있는 글과 개선 요청 방은 빼고) */
+const LEFT = `FROM talk_messages m LEFT JOIN talk_marks k ON k.msg_id = m.id
+  WHERE m.kind = 'text' AND m.room <> 'ideas' AND m.text <> '' AND m.at >= (SELECT CAST(v AS INTEGER) FROM talk_state WHERE k = 'marks_from') AND (k.msg_id IS NULL OR k.state = 'change')`;
+const leftOf = async (db) => Object.fromEntries(((await db.prepare(`SELECT m.room, count(*) AS n ${LEFT} GROUP BY m.room`).all()).results || []).map((x) => [x.room, x.n]));
+/** 글에 표시를 남기고, 다른 사람 화면에도 알릴 한 줄을 넣는 문장들. guard 는 msgStmt 와 같다 */
+function markStmts(db, m, k, guard) {
+  const now = Date.now(), on = guard ? ` WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?7 AND data = ?8)` : ' WHERE true';
+  return [
+    db.prepare(`INSERT INTO talk_marks (msg_id, state, job_id, note, by_name, at) SELECT ?1, ?2, ?3, ?4, ?5, ?6${on}
+      ON CONFLICT(msg_id) DO UPDATE SET state = excluded.state, job_id = excluded.job_id, note = excluded.note, by_name = excluded.by_name, at = excluded.at`)
+      .bind(m.id, k.state, k.jobId || '', k.note || '', k.by, now, ...(guard ? [guard.id, guard.data] : [])),
+    msgStmt(db, { rid: 'mark-' + m.id + '-' + crypto.randomUUID(), room: m.room, kind: 'mark', email: '', author: '', text: JSON.stringify({ id: m.id, ...k }), jobId: k.jobId || '', at: now }, guard),
+  ];
+}
+const textMsg = async (db, id) => (await db.prepare(`SELECT m.id, m.room, m.text, k.state, k.job_id AS jobId FROM talk_messages m LEFT JOIN talk_marks k ON k.msg_id = m.id WHERE m.id = ?1 AND m.kind = 'text' AND m.room <> 'ideas'`).bind(Number(id) || 0).first());
 
 /**
  * 기존 work 화면·LINE 에서 들어온 새 업무도 방에 한 줄로 보인다.
@@ -46,12 +69,12 @@ async function bridge(ctx, me) {
   const add = rows.map((x) => parse(x.data)).filter((j) => j && j.id && j.regVia !== 'talk' && kindOf(j));
   const stm = add.map((j) => {
     const root = (Array.isArray(j.thread) ? j.thread : []).find((e) => e && e.text);
-    return msgStmt(db, { rid: 'work-' + j.id, room: kindOf(j), kind: 'job', email: '', author: j.createdBy || (root && root.author) || 'work', text: maskSecrets(String((root && root.text) || j.asRequest || j.notes || titleOf(j)).slice(0, 2000)), jobId: j.id, at: Date.now() });
+    return msgStmt(db, { rid: 'work-' + j.id, room: roomFor(j), kind: 'job', email: '', author: j.createdBy || (root && root.author) || 'work', text: maskSecrets(String((root && root.text) || j.asRequest || j.notes || titleOf(j)).slice(0, 2000)), jobId: j.id, at: Date.now() });
   });
   const res = await db.batch([...stm, db.prepare(`DELETE FROM talk_new WHERE n <= ?1`).bind(rows[rows.length - 1].n)]);
   add.forEach((j, i) => {
     // LINE 에서 온 업무는 LINE 알림이 이미 갔으므로 휴대폰 알림은 보내지 않는다
-    if ((res[i].results || []).length && !j.lineRaw) ctx.waitUntil(notify(ctx.env, me.mode, { room: kindOf(j), from: '', title: (j.storeName || '매장 확인 필요') + ' · ' + ROOMS[kindOf(j)], body: titleOf(j), tag: 'job-' + j.id, url: roomUrl('', j.id) }));
+    if ((res[i].results || []).length && !j.lineRaw) ctx.waitUntil(notify(ctx.env, me.mode, { room: roomFor(j), from: '', title: (j.storeName || '매장 확인 필요') + ' · ' + ROOMS[roomFor(j)], body: titleOf(j), tag: 'job-' + j.id, url: roomUrl('', j.id) }));
   });
 }
 
@@ -65,13 +88,14 @@ export async function onRequestGet(ctx) {
     await bridge(ctx, me);
     const rows = (await db.prepare(`${MSG} WHERE id > ?1 ORDER BY id LIMIT 200`).bind(after).all()).results || [];
     if (!rows.length) return json({ last: after });
-    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email) });
+    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email), left: await leftOf(db) });
   }
   const room = q.get('room');
   if (room) {
     if (!ROOMS[room]) return json({ error: 'bad_request' }, 400);
+    if (q.get('left')) return json({ ...(await withJobs(db, me, ((await db.prepare(`SELECT m.id, m.room, m.kind, m.email, m.author, m.text, m.job_id AS jobId, m.photos, m.at ${LEFT} AND m.room = ?1 ORDER BY m.id DESC LIMIT 100`).bind(room).all()).results || []).reverse())), more: false });
     const before = Number(q.get('before')) || Number.MAX_SAFE_INTEGER;
-    const rows = (await db.prepare(`${MSG} WHERE room = ?1 AND id < ?2 AND kind <> 'gone' ORDER BY id DESC LIMIT ?3`).bind(room, before, PAGE).all()).results || [];
+    const rows = (await db.prepare(`${MSG} WHERE room = ?1 AND id < ?2 AND kind NOT IN ('gone', 'mark') ORDER BY id DESC LIMIT ?3`).bind(room, before, PAGE).all()).results || [];
     return json({ ...(await withJobs(db, me, rows.reverse())), more: rows.length === PAGE });
   }
   if (q.get('job')) {
@@ -91,15 +115,16 @@ export async function onRequestGet(ctx) {
   if (q.get('recent')) return json({ jobs: jobsIn(await db.prepare(`SELECT data FROM jobs ORDER BY rowid DESC LIMIT 150`).all()) });
 
   await bridge(ctx, me);
-  const [last, prev, mute] = await db.batch([
+  const [last, prev, mute, from] = await db.batch([
     db.prepare(`SELECT COALESCE(max(id), 0) AS n FROM talk_messages`),
-    db.prepare(`${MSG} WHERE id IN (SELECT max(id) FROM talk_messages WHERE kind <> 'gone' GROUP BY room)`),
+    db.prepare(`${MSG} WHERE id IN (SELECT max(id) FROM talk_messages WHERE kind NOT IN ('gone', 'mark') GROUP BY room)`),
     db.prepare(`SELECT room FROM talk_mute WHERE email = ?1`).bind(me.email),
+    db.prepare(`SELECT CAST(v AS INTEGER) AS n FROM talk_state WHERE k = 'marks_from'`),
   ]);
-  const unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
+  const left = await leftOf(db), unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
   return json({
-    on: true, me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub,
-    rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
+    on: true, me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
+    rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, left: left[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
   });
 }
 
@@ -122,21 +147,27 @@ const mailOf = (me, name) => me.people.filter((u) => u.name && u.name === name).
 
 const OPS = {
   async create(ctx, me, p, db) {
-    const now = Date.now(), jobs = buildJobs(p, me.name, now), ids = JSON.stringify(jobs.map((j) => j.id)), n = jobs.length;
+    // 대화방 글에서 만든 업무면 그 글을 "등록됨"으로 바꾼다. Qwen 은 누가 먼저 등록한 글을 또 등록하지 않는다
+    const src = p.msgId ? await textMsg(db, p.msgId) : null;
+    if (p.ai && !src) throw new RegError('bad_request', '글을 찾지 못했어요');
+    const now = Date.now(), jobs = buildJobs(p, me.name, now);
+    if (p.ai && src.state === 'job' && src.jobId !== jobs[0].id) throw new RegError('already', '이미 등록된 글이에요', 409);
+    const ids = JSON.stringify(jobs.map((j) => j.id)), n = jobs.length;
     // 묶음 하나로 저장 → 품목이 여러 개여도, 업무와 글도, 전부 들어가거나 전부 안 들어간다
     const res = await db.batch([
       ...jobs.map((j) => db.prepare(
         `INSERT INTO jobs (id, data, mtime, version, saved_at)
            SELECT ?1, ?2, ?3, 1, ?3 WHERE NOT EXISTS (SELECT 1 FROM deleted_jobs WHERE id = ?1)
          ON CONFLICT(id) DO NOTHING RETURNING id`).bind(j.id, JSON.stringify(j), now)),
-      ...jobs.map((j, i) => msgStmt(db, { rid: p.rid + (i ? '-' + i : ''), room: kindOf(j), kind: 'job', email: me.email, author: me.name, text: j.thread[0].text, jobId: j.id, photos: i ? [] : (j.thread[0].attachments || []).map((a) => a.key), at: now }, { id: j.id, data: JSON.stringify(j) })),
+      ...jobs.map((j, i) => msgStmt(db, { rid: p.rid + (i ? '-' + i : ''), room: roomFor(j), kind: 'job', email: me.email, author: me.name, text: j.thread[0].text, jobId: j.id, photos: i ? [] : (j.thread[0].attachments || []).map((a) => a.key), at: now }, { id: j.id, data: JSON.stringify(j) })),
       db.prepare(`SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?1))`).bind(ids),
+      ...(src ? markStmts(db, src, { state: 'job', jobId: jobs[0].id, by: me.name }, { id: jobs[0].id, data: JSON.stringify(jobs[0]) }) : []),
     ]);
     const saved = (res[n * 2].results || []).map((x) => parse(x.data)).filter(Boolean), fresh = res.slice(0, n).some((r) => (r.results || []).length);
     if (!saved.length) throw new RegError('deleted', '이미 삭제된 업무예요', 410);
     if (fresh) {
-      const j = saved[0], room = kindOf(j);
-      ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: me.name + ': ' + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
+      const j = saved[0], room = roomFor(j);
+      ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (p.ai ? '확인 요청 · ' : '') + (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: (p.ai ? 'Qwen이 ' + me.name + ' 님 글을 읽고 등록했어요. 매장과 품목, 수량을 확인해 주세요. ' : me.name + ': ') + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
     }
     return json({ ok: true, jobs: saved, dup: !fresh });
   },
@@ -144,7 +175,7 @@ const OPS = {
   async act(ctx, me, p, db) {
     if (p.action === 'installed' || p.action === 'trouble' || p.action === 'ask') throw new RegError('bad_request', '알 수 없는 처리예요');
     const r = await actOnJob(db, p, me.name, me.email);
-    if (!r.dup) ctx.waitUntil(notify(ctx.env, me.mode, { room: r.room, from: me.email, title: r.job.storeName + ' · ' + ROOMS[r.room], body: me.name + ': ' + r.text, tag: 'job-' + r.job.id, url: roomUrl(r.room, r.job.id), must: p.action === 'assign' ? mailOf(me, whoOf(r.job)) : [] }));
+    if (!r.dup) ctx.waitUntil(notify(ctx.env, me.mode, { room: r.room, from: me.email, title: r.job.storeName + ' · ' + ROOMS[r.room], body: me.name + ': ' + r.text, tag: 'job-' + r.job.id, url: roomUrl(r.room, r.job.id), must: p.action === 'assign' || p.action === 'check' ? mailOf(me, whoOf(r.job)) : [] }));
     return json({ ok: true, job: r.job, dup: r.dup });
   },
 
@@ -155,7 +186,27 @@ const OPS = {
     if (fresh) ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: ROOMS[room], body: me.name + ': ' + (text || '사진 ' + photos.length + '장'), tag: 'room-' + room, url: roomUrl(room) }));
     const id = fresh || ((await db.prepare(`SELECT id FROM talk_messages WHERE rid = ?1 AND email = ?2`).bind(p.rid, me.email).first()) || {}).id;
     if (!id) throw new RegError('deleted', '이미 지운 글이에요', 410);
+    if (fresh && room !== 'ideas' && text && !worthReading(text)) await db.batch(markStmts(db, { id, room }, { state: 'chat', by: '' }));   // "네", "." 같은 글
     return json({ ok: true, id, dup: !fresh });
+  },
+
+  async mark(ctx, me, p, db) {
+    const m = await textMsg(db, p.id); if (!m) throw new RegError('deleted', '이미 지운 글이에요', 410);
+    if (!['chat', 'done'].includes(p.state)) throw new RegError('bad_request', '알 수 없는 처리예요');
+    if (m.state === 'job') throw new RegError('already', '이미 업무로 등록된 글이에요', 409);
+    await db.batch(markStmts(db, m, { state: p.state, by: me.name }));
+    return json({ ok: true });
+  },
+
+  /** 글 하나를 Qwen 이 읽는다. 업무가 아니면 여기서 표시하고, 업무면 읽은 칸을 돌려준다 */
+  async ai(ctx, me, p, db) {
+    const m = await textMsg(db, p.id); if (!m) throw new RegError('deleted', '이미 지운 글이에요', 410);
+    if (m.state === 'job') throw new RegError('already', '이미 업무로 등록된 글이에요', 409);
+    const r = await runQwen(ctx.env, { feature: 'talk-read', maxTokens: 200, temperature: 0, timeoutMs: 25000, messages: [{ role: 'system', content: aiPrompt(me.staff) }, { role: 'user', content: '[' + ROOMS[m.room] + ' 방] ' + forAi(m.text) }] });
+    if (!r.ok) return json({ ok: false, reason: r.reason, message: r.message });
+    const a = readAi(r.text, me.staff); if (!a) return json({ ok: false, reason: 'unclear', message: 'Qwen이 이 글을 분류하지 못했어요' });
+    if (a.t !== 'work') await db.batch(markStmts(db, m, a.t === 'change' ? { state: 'change', note: a.store, by: 'Qwen' } : { state: 'chat', by: 'Qwen' }));
+    return json({ ok: true, read: a, text: m.text });
   },
 
   /** 내 글만. 업무 글은 지울 수 없다 (업무 기록이라서) */
@@ -163,6 +214,7 @@ const OPS = {
     const id = Number(p.id) || 0;
     const r = await db.prepare(`DELETE FROM talk_messages WHERE id = ?1 AND email = ?2 AND kind = 'text' RETURNING room`).bind(id, me.email).all();
     if (!(r.results || []).length) throw new RegError('not_mine', '내가 쓴 글만 지울 수 있어요', 403);
+    await db.prepare(`DELETE FROM talk_marks WHERE msg_id = ?1`).bind(id).run();
     // 다른 사람 화면에서도 사라지게 "지움" 한 줄을 남긴다 (내용은 없음)
     await msgStmt(db, { rid: 'gone-' + id, room: r.results[0].room, kind: 'gone', email: me.email, author: '', text: String(id), at: Date.now() }).all();
     return json({ ok: true });

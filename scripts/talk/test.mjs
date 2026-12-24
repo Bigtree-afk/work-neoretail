@@ -24,7 +24,7 @@ function d1() {
   const st = (sql) => {
     let a = [];
     const go = () => { const u = []; const q = sql.replace(/\?(\d+)/g, (_, n) => { u.push(a[n - 1]); return '?'; }); if (u.some((x) => x === undefined)) throw new Error('D1_TYPE_ERROR undefined'); return { results: db.prepare(q).all(...u) }; };
-    return { bind(...x) { a = x; return this; }, go, async all() { await 0; return go(); }, async first() { await 0; return go().results[0] || null; }, async run() { await 0; return go(); } };
+    return { bind(...x) { a = x; return this; }, go, async all() { await 0; return go(); }, async first() { await 0; return go().results[0] || null; }, async run() { await 0; const r = go(); return { ...r, meta: { changes: db.prepare('SELECT changes() n').get().n } }; } };
   };
   return { raw: db, prepare: st, async batch(l) { await 0; db.exec('BEGIN'); try { const r = l.map((s) => s.go()); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
 }
@@ -98,22 +98,23 @@ await t('한 업무에 20명이 동시에 적어도 모두 남음', async () => 
   let left = bodies; for (let k = 0; k < 10 && left.length; k++) { const rs = await Promise.all(left.map((b) => send(env, b))); left = left.filter((_, i) => { assert.ok([200, 503].includes(rs[i].s)); return rs[i].s === 503; }); }
   const th = JSON.parse(rowOf(env, j.id).data).thread; assert.equal(new Set(th.map((e) => e.text)).size, 21); assert.equal(th.length, 21);
 });
-await t('A/S 는 처리 방법과 한 일이 있어야 완료', async () => {
+await t('AS 는 완료할 때 무상·유상·장비 판매 중에 고르고, 한 일은 비워도 됨', async () => {
   const env = mk(), j = (await send(env, AS())).jobs[0];
   assert.equal((await send(env, act(j, 'assign', { assignee: '오솔길' }))).job.thread[0].assignee, '오솔길');
-  assert.equal((await send(env, act(j, 'done', { text: '교체' }))).error, 'need_how'); assert.equal((await send(env, act(j, 'done', { how: '방문' }))).error, 'need_text');
-  const r = await send(env, act(j, 'done', { how: '방문', text: '프린터 교체' }));
-  assert.deepEqual([r.job.status, r.job.completed, r.job.completedBy, r.job.thread.at(-1).text], ['완료', true, '한바다', '[방문] 프린터 교체']); assert.ok(r.job.doneAt);
+  for (const o of [{ text: '교체' }, { outcome: 'x' }, { outcome: 'constructor' }]) assert.equal((await send(env, act(j, 'done', o))).error, 'need_outcome');
+  const e = (await send(env, AS())).jobs[0], er = await send(env, act(e, 'done', { outcome: 'sale' })); assert.deepEqual([er.job.completed, er.job.asOutcome, er.job.thread.at(-1).text, C.titleOf(er.job)], [true, 'sale', '[고장으로 인한 장비 판매] 처리 완료', 'AS · 고장으로 인한 장비 판매']);
+  const r = await send(env, act(j, 'done', { outcome: 'free', how: '방문', text: '프린터 교체' }));
+  assert.deepEqual([r.job.status, r.job.completed, r.job.completedBy, r.job.thread.at(-1).text], ['완료', true, '한바다', '[무상 AS · 방문] 프린터 교체']); assert.ok(r.job.doneAt);
   assert.equal(M(() => [], {})._isJobEffectivelyDone(r.job), true);
   assert.equal((await send(env, act(j, 'note', { text: '또' }))).error, 'already_done');
 });
 await t('요청이 둘이면 어느 것인지 고르고, 모두 끝나야 완료', async () => {
   const env = mk(), j = { id: 'JOB-T1', type: 'AS 처리', category: 'as', storeId: 'S1', storeName: '노을마트', status: '접수', createdAt: 1, updatedAt: 1, thread: [{ threadId: 'A', parentId: null, status: '요청접수', text: '가' }, { threadId: 'B', parentId: null, status: '요청접수', text: '나' }] };
   await d1JobsPost(env, { jobs: [j] });
-  assert.equal((await send(env, act(j, 'done', { how: '전화', text: '됨' }))).error, 'pick_request');
-  const r = await send(env, act(j, 'done', { how: '전화', text: '됨', rootId: 'A' })); assert.deepEqual([r.job.status, r.job.completed], ['진행중', false]);
+  assert.equal((await send(env, act(j, 'done', { outcome: 'free', text: '됨' }))).error, 'pick_request');
+  const r = await send(env, act(j, 'done', { outcome: 'free', how: '전화', text: '됨', rootId: 'A' })); assert.deepEqual([r.job.status, r.job.completed], ['진행중', false]);
   assert.equal((await send(env, act(j, 'note', { text: 'x', rootId: 'A' }))).error, 'root_closed');
-  assert.equal((await send(env, act(j, 'done', { how: '전화', text: '됨' }))).job.status, '완료');   // 하나 남으면 고르지 않아도 됨
+  assert.equal((await send(env, act(j, 'done', { outcome: 'paid' }))).job.status, '완료');   // 하나 남으면 고르지 않아도 됨
 });
 await t('용지: 선불은 입금 확인 뒤에만, 발송일은 오늘까지, 업체 요청도 완료', async () => {
   const env = mk(), today = C.kstDay(Date.now()), j = (await send(env, SUP({ mode: 'prepaid' }))).jobs[0], done = { shipBy: 'direct', how: '택배', date: today };
@@ -145,12 +146,12 @@ await t('삭제한 업무와 기록은 되살아나지 않음', async () => {
 });
 await t('번호 없는 옛 기록에도 이어 쓸 수 있고 다시 읽어도 번호가 같음', async () => {
   const env = mk(); await d1JobsPost(env, { jobs: [{ id: 'JOB-T3', type: 'AS 처리', storeId: 'S1', status: '진행중', createdAt: 1, thread: [{ ts: '2026-01-01 10:00', status: '접수', text: '가' }, { status: '진행', text: '나' }] }] });
-  const r = await send(env, act({ id: 'JOB-T3' }, 'done', { how: '원격', text: '설정 고침' })); assert.equal(r.job.status, '완료'); assert.equal(new Set(r.job.thread.map((e) => e.threadId)).size, 3);
+  const r = await send(env, act({ id: 'JOB-T3' }, 'done', { outcome: 'free', how: '원격', text: '설정 고침' })); assert.equal(r.job.status, '완료'); assert.equal(new Set(r.job.thread.map((e) => e.threadId)).size, 3);
   assert.deepEqual(C.normThread(r.job), r.job.thread);
 });
 await t('최근 업무: 다루는 업무만, 안 끝난 것 먼저', async () => {
   const env = mk(); await d1JobsPost(env, { jobs: [{ id: 'V', type: 'VAN/신규등록', lineCategory: 'van_doc', storeId: 'S1', createdAt: 9 }, { id: 'O', type: 'AS 처리', store: '노을 마트', status: '접수', createdAt: 5 }] });
-  const a = (await send(env, AS())).jobs[0], b = (await send(env, AS({ store: { id: 'S2', name: '푸른들' } }))).jobs[0]; await send(env, act(a, 'done', { how: '전화', text: '안내' }));
+  const a = (await send(env, AS())).jobs[0], b = (await send(env, AS({ store: { id: 'S2', name: '푸른들' } }))).jobs[0]; await send(env, act(a, 'done', { outcome: 'free', text: '안내' }));
   const f = await get(env, '?recent=1'); assert.deepEqual(f.jobs.map((j) => j.id), [b.id, 'O', a.id]);
   assert.deepEqual((await get(env, '?storeId=S1&name=' + encodeURIComponent('노을마트'))).jobs.map((j) => j.id), ['O', a.id]);
   assert.deepEqual((await get(env)).me, { email: 'a@example.com', name: '한바다' });
@@ -224,9 +225,9 @@ await t('설치 확인 링크: 새로 만들면 앞 링크는 못 쓰고, 기간
   env.JOBS_DB.raw.prepare('UPDATE talk_confirms SET expires = 1').run(); assert.equal((await ok(env, two, { op: 'ok', name: '가', role: '사장' })).error, 'expired');
   env.TALK = 'off'; assert.equal((await ok(env, two, { op: 'open' })).s, 403);
 });
-await t('직원은 매장 확인을 대신 누를 수 없고, 확인 없이 끝낼 때는 까닭을 적음', async () => {
+await t('직원은 매장 확인을 대신 누를 수 없고, 확인 없이 끝내면 그 사실이 남음', async () => {
   const env = mk(), j = await shipped(env); for (const a of ['installed', 'trouble', 'ask']) assert.equal((await send(env, act(j, a, { text: 'x' }))).s, 400);
-  assert.equal((await send(env, act(j, 'done'))).error, 'need_text'); assert.equal((await send(env, act(j, 'done', { text: '전화로 확인' }))).job.thread.at(-1).text, '매장 확인 없이 완료 · 전화로 확인');
+  const j2 = await shipped(env); assert.equal((await send(env, act(j2, 'done'))).job.thread.at(-1).text, '매장 확인 없이 완료'); assert.equal((await send(env, act(j, 'done', { text: '전화로 확인' }))).job.thread.at(-1).text, '매장 확인 없이 완료 · 전화로 확인');
 });
 await t('장비 출고: 택배와 직배를 나누고, 직배 일정은 배정받은 사람만 적음', async () => {
   const env = mk(), day = C.kstDay(Date.now() + 2 * 864e5);
@@ -245,6 +246,76 @@ await t('장비 출고: 택배와 직배를 나누고, 직배 일정은 배정�
   const q = (await mine({ date: day, time: '14:00' })).job; assert.deepEqual([q.scheduleDate, q.scheduleTime, C.stageOf(q), C.missingOf(q).length], [day, '14:00', '일정 잡힘', 0]); assert.match(C.planText(q), / 14:00$/);
   const r = (await send(env, act(j, 'assign', { assignee: '한바다' }))).job; assert.deepEqual([r.scheduleDate, C.missingOf(r)[0]], ['', '일정 미정']);   // 담당이 바뀌면 일정을 다시 적는다
   const x = (await send(env, act(j, 'ship', { sendBy: 'parcel', date: C.kstDay(Date.now()) }))).job; assert.deepEqual([x.sendBy, x.shipHow], ['parcel', '택배']);
+});
+// ── 두 단계 분류, 추가 작업, 장비 바꾸기 (2026-12-24) ──
+const NEW = (kind, sub, o) => ({ op: 'create', rid: rid(), kind, sub, store: S, text: '', ...o });
+await t('두 단계 분류: 정한 업무와 세부가 모두 있고, work 화면이 아는 구분으로 저장됨', async () => {
+  assert.deepEqual(Object.values(C.BIG).map((b) => [b.name, ...Object.values(b.subs).map((x) => x[0])]), [['설치', '신규 상담·계약', '신규 오픈', '포스·프로그램 교체', 'VAN 교체'], ['장비 판매', '추가 구매', '고장과 상관없는 교체 구매'], ['AS'], ['소모품', '포스용지', '단말기용지', '라벨·프라이스텍'],
+    ['VAN·가맹', '신규 가맹', '재신고·정보 변경', '이동단말기 개통·해지', '간편결제 신청'], ['종료', '폐업', '계약 해지', '장비 철수'], ['재고조사'], ['매장 지원', '사용 교육', '매출 자료 요청']]);
+  const env = mk(), core = M(() => [], {}), want = { install: ['new', 'equip'], sale: ['supplies', 'equip'], van: ['van', 'all'], close: ['churn', 'all'], support: [null, 'all'] };
+  for (const [k, [cat, room]] of Object.entries(want)) for (const sub of Object.keys(C.BIG[k].subs)) {
+    const j = (await send(env, NEW(k, sub, { equip: [{ name: '포스', qty: 1 }] }))).jobs[0]; assert.equal(C.kindOf(j), k); assert.equal(C.roomOf(j), room); assert.equal(C.subName(j), C.BIG[k].subs[sub][0]); if (cat) assert.equal(core.classifyJobCategory(j), cat, k + sub);
+  }
+  assert.equal((await send(env, NEW('install', ''))).error, 'need_sub'); assert.equal((await send(env, NEW('install', 'constructor'))).error, 'need_sub'); assert.equal((await send(env, NEW('sale', 'add'))).error, 'need_item'); assert.equal((await send(env, NEW('approval', ''))).error, 'need_kind');
+  const c = (await send(env, NEW('close', 'shut'))).jobs[0]; assert.equal((await send(env, act(c, 'done'))).job.thread.at(-1).text, '완료');
+});
+await t('모든 업무에 할 일·장비·비용을 적을 수 있고, 선불은 입금 확인 뒤에 완료', async () => {
+  const env = mk(), o = { equip: [{ name: '단말기', qty: 2 }], todo: ['remote', 'paper', 'x'], cost: 'prepaid', mode: 'prepaid', amount: '30,000' };
+  for (const b of [NEW('van', 'change', o), AS(o), SUP(o), NEW('stock', '', o)]) {
+    const j = (await send(env, b)).jobs[0]; assert.deepEqual([j.todo, j.equipment.length, C.costOf(j), j.amount], [['remote', 'paper'], 1, 'prepaid', 30000], b.kind); assert.match(j.thread[0].text, /단말기 2대/);
+    assert.equal((await send(env, act(j, 'done', { outcome: 'free', text: 'x' }))).error, 'need_deposit'); await send(env, act(j, 'deposit')); assert.equal((await send(env, act(j, 'done', { outcome: 'free', text: 'x' }))).job.completed, true);
+  }
+});
+await t('추가 작업은 내용이 있어야 하고 업무가 진행 중으로 남음', async () => {
+  const env = mk(), j = (await send(env, AS())).jobs[0]; assert.equal((await send(env, act(j, 'more', { text: ' ' }))).error, 'need_text');
+  const r = (await send(env, act(j, 'more', { text: '부품 오면 방문' }))).job; assert.deepEqual([r.completed, C.stageOf(r), r.thread.at(-1).text], [false, '추가 작업 필요', '추가 작업 · 부품 오면 방문']);
+});
+await t('등록 뒤 장비 바꾸기: 앞뒤가 기록에 남고, AS 도 보내는 방법을 고르면 출고와 설치 확인을 씀', async () => {
+  const env = mk(), s = (await send(env, NEW('sale', 'add', { todo: ['ship'], sendBy: 'parcel', equip: [{ name: '가 프린터', qty: 1 }] }))).jobs[0];
+  const r = (await send(env, act(s, 'equip', { equip: [{ name: '나 프린터', condition: 'new', qty: 2 }], text: '재고 없음' }))).job; assert.equal(r.thread.at(-1).text, '장비 바꿈 · 가 프린터 1대 → 신품 나 프린터 2대 · 재고 없음'); assert.equal(r.equipment[0].name, '나 프린터'); assert.equal((await send(env, act(s, 'equip', { equip: [] }))).error, 'need_item');
+  const a = (await send(env, AS())).jobs[0]; assert.equal((await send(env, act(a, 'ship', { sendBy: 'direct', date: C.kstDay(Date.now()) }))).s, 400);
+  assert.equal(C.canShip((await send(env, act(a, 'equip', { equip: [{ name: '포스', qty: 1 }], sendBy: 'direct' }))).job), true); await send(env, act(a, 'ship', { sendBy: 'direct', date: C.kstDay(Date.now()) }));
+  for (const [j, over] of [[s, true], [a, false]]) { if (over) await send(env, act(j, 'ship', { sendBy: 'parcel', date: C.kstDay(Date.now()) })); const tk = (await send(env, { op: 'confirm', rid: rid(), jobId: j.id })).url.split('#')[1]; assert.equal((await ok(env, tk, { op: 'ok', name: '김하늘', role: '점장' })).s, 200); const d = JSON.parse(rowOf(env, j.id).data); assert.ok(d.installOkAt); assert.equal(C.isDone(d), over); }   // AS 는 결과를 골라야 끝난다
+});
+await t('재고조사: 상담, 일정, 조사, 인건비 정산, 수금 순서로 넘어감', async () => {
+  const env = mk(); let j = (await send(env, NEW('stock', ''))).jobs[0]; const seen = [C.stageOf(j)]; assert.equal((await send(env, act(j, 'done'))).error, 'need_text');
+  for (let i = 0; i < 4; i++) { j = (await send(env, act(j, 'stage'))).job; seen.push(C.stageOf(j)); } assert.deepEqual(seen, ['상담', '일정', '조사', '인건비 정산', '수금']); assert.equal((await send(env, act(j, 'stage'))).error, 'last_stage'); assert.equal((await send(env, act(j, 'done'))).job.completed, true);
+});
+
+// ── 등록 안 된 글, Qwen (답은 지어낸 것) ──
+const AI = (answer, o) => { const seen = [], env = mk({ AI_DAILY_NEURONS: '3000', AI: { async run(_, q) { seen.push(q.messages.map((m) => m.content).join('\n')); return { choices: [{ message: { content: typeof answer === 'string' ? answer : JSON.stringify(answer) }, finish_reason: 'stop' }], usage: { neurons: 60 } }; } }, ...o }); return { env, seen }; };
+const work = { t: 'work', big: 'supplies', sub: 'pos', store: '노을마트', items: ['pos'], equip: [], todo: ['ship', '__proto__'], cost: 'prepaid', urgent: '', staff: '오솔길' };
+await t('등록 안 된 글: 등록하거나 업무 아님을 누를 때까지 세고, 다른 화면에도 바로 바뀜', async () => {
+  const env = mk(); await get(env); const a = await send(env, say({ text: '노을마트 용지 3박스 보내 주세요' })), b = await send(env, say({ text: '점심 먹고 올게요' })); await send(env, say({ text: '네' })); await send(env, say({ text: '.' })); await send(env, say({ room: 'ideas', text: '글자가 작아요' }));
+  const left = async () => (await get(env)).rooms.find((r) => r.id === 'all').left; assert.equal(await left(), 2); assert.deepEqual((await get(env, '?room=all&left=1')).msgs.map((m) => m.id), [a.id, b.id]);
+  const last = (await get(env)).last, un = (await get(env, '', {}, 'b@example.com')).rooms[0].unread; assert.ok((await send(env, { op: 'mark', id: b.id, state: 'chat' }, 'b@example.com')).ok); const j = (await send(env, SUP({ msgId: a.id }))).jobs[0];
+  const s = await get(env, '?after=' + last); assert.deepEqual(s.msgs.filter((m) => m.kind === 'mark').map((m) => JSON.parse(m.text)).map((k) => [k.id, k.state, k.jobId || '']), [[b.id, 'chat', ''], [a.id, 'job', j.id]]); assert.equal(s.left.all, undefined); assert.equal(await left(), 0);
+  const v = (await get(env, '?room=all')); assert.ok(v.msgs.every((m) => m.kind !== 'mark')); assert.equal(v.msgs[0].mark.jobId, j.id); assert.ok(v.jobs.some((x) => x.id === j.id)); assert.equal((await get(env, '', {}, 'b@example.com')).rooms[0].unread, un);
+  assert.equal((await send(env, { op: 'mark', id: a.id, state: 'chat' })).error, 'already'); assert.equal((await send(env, { op: 'mark', id: a.id, state: 'job' })).s, 400);
+});
+await t('Qwen: 전화번호는 보내지 않고, 아는 값만 받고, 등록은 확인 요청으로 한 번만', async () => {
+  const { env, seen } = AI(work), m = await send(env, say({ text: '노을마트 용지 3박스 선불 010-0000-0000 비번 abcd1234' })), r = await send(env, { op: 'ai', id: m.id }); assert.ok(!/0000|abcd1234/.test(seen[0].split('방] ')[1])); assert.match(seen[0], /3박스/);
+  assert.deepEqual(r.read, { t: 'work', kind: 'supplies', sub: 'pos', store: '노을마트', items: ['소모품/POS용지'], equip: [], todo: ['ship'], cost: 'prepaid', urgency: '', assignee: '오솔길' });
+  const b = { op: 'create', ai: true, msgId: m.id, rid: 'aimsg000000000001', kind: 'supplies', sub: 'pos', store: S, text: r.text, items: [{ type: '소모품/POS용지', qty: '3' }], mode: 'prepaid', cost: 'prepaid', todo: ['ship'] };
+  const rs = await Promise.all([send(env, b), send(env, b)]); assert.equal(count(env), 1); const j = rs[0].jobs[0]; assert.equal(j.supplyQty, 0, '수량은 사람이 적는다'); assert.deepEqual([C.needsCheck(j), C.missingOf(j)], [true, ['확인 요청', '수량 확인', '입금 확인']]);
+  assert.equal((await send(env, { ...b, rid: rid() })).error, 'already'); assert.equal((await send(env, { op: 'ai', id: m.id })).error, 'already');
+  assert.equal((await send(env, act(j, 'check', { kind: 'supplies', items: [{ type: '소모품/POS용지' }] }))).error, 'need_qty');
+  const c = (await send(env, act(j, 'check', { kind: 'supplies', store: { id: 'S2', name: '푸른들' }, items: [{ type: '소모품/단말용지', qty: '3' }], mode: 'postpaid' }), 'b@example.com')).job;
+  assert.deepEqual([c.storeId, c.type, c.supplyQty, c.supplyMode, c.checkedBy, C.needsCheck(c), c.unregistered], ['S2', '소모품/단말용지', 3, 'postpaid', '오솔길', false, false]); assert.equal((await send(env, act(j, 'check', { kind: 'supplies' }))).s, 400);
+});
+await t('Qwen: 매장과 종류를 모르면 비워 두고 등록, 확인하며 종류를 바꾸면 앞 칸이 지워지고 방도 바뀜', async () => {
+  const env = mk(), m = await send(env, say({ text: '포스 하나 보내 주세요' })), b = { op: 'create', ai: true, msgId: m.id, rid: rid(), kind: 'sale', sub: '', store: { name: '' }, text: '포스 하나 보내 주세요', equip: [{ name: '포스' }], todo: ['ship'] };
+  const j = (await send(env, b)).jobs[0]; assert.deepEqual(C.missingOf(j), ['매장 확인', '확인 요청', '세부 업무', '보내는 방법', '대수 확인']); assert.equal((await send(env, act(j, 'check', { kind: 'as', text: '포스가 꺼져요' }))).error, 'need_store');
+  const c = (await send(env, act(j, 'check', { kind: 'as', store: S, text: '포스가 꺼져요', assignee: '오솔길' }))).job; assert.deepEqual([C.kindOf(c), c.lineCategory, c.sub, c.todo, C.whoOf(c), c.asRequest], ['as', 'pos_as', undefined, undefined, '오솔길', '포스가 꺼져요']); assert.equal(M(() => [], {}).classifyJobCategory(c), 'as'); assert.equal((await get(env, '?room=as')).msgs.length, 1);
+  const n = await send(env, say({ text: '고마워요 잘 받았어요' })), k = (await send(env, { ...b, rid: rid(), msgId: n.id })).jobs[0], d = (await send(env, act(k, 'drop'))).job; assert.equal(C.isDone(d), true); assert.equal((await send(env, act(c, 'drop'))).s, 400);
+});
+await t('Qwen: 업무가 아니면 표시만 하고, 상한에 닿거나 답이 이상하면 글이 등록 안 됨으로 남음', async () => {
+  for (const [ans, state] of [[{ t: 'chat' }, 'chat'], [{ t: 'change', store: '노을마트' }, 'change']]) { const { env } = AI(ans), m = await send(env, say({ text: '노을마트 두 개로 바꿔 주세요' })); await send(env, { op: 'ai', id: m.id }); const k = (await get(env, '?room=all')).msgs[0].mark; assert.equal(k.state, state); assert.equal(((await get(env)).rooms[0].left), state === 'change' ? 1 : 0); assert.equal(count(env), 0); }
+  for (const [ans, o, why] of [['모르겠어요', {}, 'unclear'], [{ t: 'work', big: 'constructor' }, {}, 'unclear'], [work, { AI_DAILY_NEURONS: '10' }, 'site_limit'], [work, { AI: undefined }, 'off']]) { const { env } = AI(ans, o), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, { op: 'ai', id: m.id }); assert.deepEqual([r.ok, r.reason], [false, why]); assert.equal((await get(env)).rooms[0].left, 1); }
+});
+await t('글에 적힌 매장 이름은 하나로 뚜렷할 때만 고름', async () => {
+  const l = ['노을마트', '노을마트 별빛점', '(주)푸른들', '별마루', '별마루'].map((name, i) => ({ id: 'S' + i, name, aliases: i === 2 ? ['들마트'] : [] })), f = (q) => (C.sureStore(l, q) || {}).id;
+  assert.deepEqual(['노을 마트', '별빛점', '푸른들', '들마트', '별마루', '노을', '없는집', ''].map(f), ['S0', 'S1', 'S2', 'S2', undefined, undefined, undefined, undefined]);
 });
 await t('사진: JPEG 만, DB 에는 이름만, 남의 주소는 넣을 수 없음', async () => {
   const env = mk(), up = async (b, email = 'a@example.com', e = env) => { const r = await photoPost({ env: e, data: email ? { nsUser: { email } } : {}, request: new Request('https://t.invalid/', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b }) }); return { s: r.status, ...(await r.json()) }; };

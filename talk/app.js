@@ -2,13 +2,14 @@
  * 💬 업무 메신저 (2026-12-23) — 대화방, 알림, 설치, 로그인
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
-import { ROOMS } from './job-rules.js';
+import { ROOMS, sureStore, worthReading } from './job-rules.js';
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
-import { cache, calm, closeJob, copy, drawAll, drawFind, drawNew, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
+import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
+import { readMsg, reading, why } from './read.js';
 import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
 const wide = matchMedia('(min-width:900px)'), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-let rooms = [], last = 0, room = '', msgs = {}, vapid = '', draft = {}, busyRoom = '', touched = Date.now();
+let rooms = [], last = 0, room = '', msgs = {}, vapid = '', draft = {}, busyRoom = '', touched = Date.now(), marksFrom = Infinity, only = null;   // only: 등록 안 된 글만 볼 때 그 목록
 const R = (id) => rooms.find((r) => r.id === id) || {};
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
 const dayOf = (ms) => new Date(ms).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
@@ -41,13 +42,14 @@ function drawRooms() {
   $('roomList').innerHTML = rooms.map((r) => `<button type="button" class="rm" data-room="${r.id}" aria-current="${r.id === room}"><span class="dot k-${r.id}" aria-hidden="true">${esc(r.name.slice(0, 1))}</span><span class="t"><b>${esc(r.name)}${r.mute ? ' <small>알림 꺼짐</small>' : ''}</b><small>${r.last ? esc(cut((r.last.author ? r.last.author + ': ' : '') + (r.last.text || '사진'), 46)) : '아직 글이 없어요'}</small></span><span class="n">${r.last ? `<small>${when(r.last.at)}</small>` : ''}${r.unread ? `<em aria-label="안 읽은 글 ${r.unread}개">${r.unread > 99 ? '99+' : r.unread}</em>` : ''}</span></button>${r.id === IDEA_ROOM ? '<button type="button" class="rsub" data-idea>개선 요청 작성</button>' : ''}`).join('');
   const n = rooms.reduce((a, r) => a + (r.mute ? 0 : r.unread), 0);
   document.title = (n ? '(' + n + ') ' : '') + '업무 메신저';
+  const left = R(room).left || 0, lb = $('left'); lb.hidden = !left && !only; lb.textContent = only ? '모든 글 보기' : '등록 안 된 글 ' + left; lb.setAttribute('aria-pressed', String(!!only));
   $('tabDot').hidden = !n; $('tabDot').textContent = n > 99 ? '99+' : n;
   try { if (n) navigator.setAppBadge(n); else navigator.clearAppBadge(); } catch (_) {}
 }
 
 // ── 대화방 ─────────────────────────────────────────────────────────────
 async function show(id) {
-  if (room !== id) { room = id; $('box').value = draft[id] ? draft[id].text : ''; }
+  if (room !== id) { room = id; only = null; $('box').value = draft[id] ? draft[id].text : ''; }
   view('room'); $('roomName').textContent = ROOMS[id]; $('say').hidden = false; $('sayNew').textContent = id === IDEA_ROOM ? '개선 요청 작성' : '업무 등록'; drawRooms(); drawDraft();
   if (!msgs[id]) await older(true); else { drawMsgs(); bottom(); }
   seen();
@@ -68,11 +70,11 @@ const bottom = () => { const el = $('msgs'); el.scrollTop = el.scrollHeight; };
 const atEnd = () => { const el = $('msgs'); return el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
 
 function drawMsgs(keep) {
-  const b = msgs[room]; if (!b) return;
+  const b = only || msgs[room]; if (!b) return;
   const el = $('msgs'), end = keep && atEnd(), top = el.scrollTop; let day = '', prev = null;
   el.innerHTML = (b.err ? `<div class="err">${esc(b.err)} <button type="button" class="link" data-m="retry">다시 받기</button></div>` : '')
     + (b.more && b.list.length ? '<button type="button" class="link more" data-m="older">지난 글 더 보기</button>' : '')
-    + (!b.list.length && !b.err ? '<div class="none">아직 글이 없어요. ' + (room === IDEA_ROOM ? '아래의 개선 요청 작성을 눌러 메신저에서 불편한 점을 알려 주세요.' : '아래에서 업무를 등록하거나 글을 적어 보세요.') + '</div>' : '')
+    + (only ? `<div class="none">업무로 등록하지 않은 글만 보고 있어요.${b.list.length ? '' : ' 남은 글이 없어요.'}</div>` : '') + (!only && !b.list.length && !b.err ? '<div class="none">아직 글이 없어요. ' + (room === IDEA_ROOM ? '아래의 개선 요청 작성을 눌러 메신저에서 불편한 점을 알려 주세요.' : '아래에서 업무를 등록하거나 글을 적어 보세요.') + '</div>' : '')
     + b.list.map((m) => {
       const d = dayOf(m.at), head = d !== day ? `<div class="day">${esc(d)}</div>` : '', who = head || !prev || prev.author !== m.author || m.at - prev.at > 300e3; day = d; prev = m;
       return head + msgHtml(m, who);
@@ -85,9 +87,26 @@ function msgHtml(m, who) {
   if (m.kind === 'job') body = `<button type="button" class="bub jobb" data-open="${esc(m.jobId)}"><span class="top"><b>${esc((j && j.storeName) || '업무')}</b>${j ? tags(j) : ''}</span><span class="tx">${esc(cut(m.text, 300))}</span><span class="in">열어서 이어 적기</span></button>${pic}`;
   else if (m.kind === 'step') body = `<button type="button" class="bub step" data-open="${esc(m.jobId)}"><small>${esc((j && j.storeName) || '업무')}</small><span class="tx">${esc(cut(m.text, 300))}</span></button>${pic}`;
   else body = (m.text ? `<div class="bub">${link(m.text)}</div>` : '') + pic + (m.state === 'fail' ? `<div class="err">${esc(m.err)} <button type="button" class="link" data-m="again" data-rid="${m.rid}">다시 보내기</button><button type="button" class="link" data-m="drop" data-rid="${m.rid}">지우기</button></div>` : '')
-    + (m.id && m.text && (m.mine || m.room !== IDEA_ROOM) ? `<span class="tools">${m.room === IDEA_ROOM ? '' : `<button type="button" class="link" data-m="make" data-id="${m.id}">업무로 만들기</button>`}${m.mine ? `<button type="button" class="link" data-m="del" data-id="${m.id}">지우기</button>` : ''}</span>` : '');
+    + tools(m);
   return `<div class="msg${m.mine ? ' me' : ''}">${who && !m.mine ? `<b class="au">${esc(m.author || 'work')}</b>` : ''}<div class="ln">${body}${tm}</div></div>`;
 }
+/** 글 아래: 업무로 등록했는지와 할 수 있는 일 */
+function tools(m) {
+  if (!m.id || m.state) return '';
+  const b = (a, t) => `<button type="button" class="link" data-m="${a}" data-id="${m.id}">${t}</button>`, k = m.mark, del = m.mine ? b('del', '지우기') : '';
+  const box = (tag, ...l) => (tag || l.some(Boolean) ? `<span class="tools">${tag}${l.join('')}</span>` : '');
+  if (m.room === IDEA_ROOM || !m.text) return box('', del);
+  if (reading.has(m.id)) return box('<span class="tag">Qwen이 읽는 중</span>');
+  if (k && k.state === 'job') { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">등록됨${j ? ' · ' + esc(j.storeName) : ''}</button>`, del); }
+  if (k && k.state === 'change') return box('<span class="tag y">등록된 업무를 바꾸는 글</span>', b('findjob', '업무 찾기'), b('done', '반영했어요'), b('make', '새 업무로 등록'), del);
+  if (k && k.state === 'done') return box('<span class="tag g">반영함</span>', del);
+  if (k || m.at < marksFrom) return box('', b('make', '업무로 만들기'), del);
+  if (!m.mine && Date.now() - m.at < FRESH) return box('<span class="tag">확인 중</span>');
+  return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'Qwen으로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + (why.has(m.id) ? `<small class="why">${esc(why.get(m.id))}</small>` : '');
+}
+const FRESH = 30e3;   // 쓴 사람의 화면이 Qwen 에게 읽히는 동안
+const redraw = () => drawMsgs(true);
+async function loadLeft() { const id = room, r = await api('?left=1&room=' + id); r.jobs.forEach(putJob); if (room === id && only) { only = { list: r.msgs, more: false }; redraw(); } }
 const link = (t) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
 
 function seen() {
@@ -98,6 +117,7 @@ function seen() {
 
 const D = () => (draft[room] = draft[room] || { text: '', photos: [] });
 function drawDraft() { if (room) $('sayPics').innerHTML = photoBox(D().photos, 'say'); }
+const kindFor = (r) => (r === 'as' || r === 'supplies' ? r : '');
 function send() {
   const d = D(), text = $('box').value.trim(), photos = photoKeys(d.photos); if (!room || (!text && !photos.length) || d.photos.some((p) => p.busy)) return;
   const m = { rid: rid(), room, kind: 'text', author: S.me.name, mine: true, text, photos, at: Date.now(), state: 'send' };
@@ -109,6 +129,7 @@ async function push(m) {
     const r = await post({ op: 'say', rid: m.rid, room: m.room, text: m.text, photos: m.photos }), l = msgs[m.room].list;
     if (l.some((x) => x.id === r.id)) l.splice(l.indexOf(m), 1); else m.sentId = r.id;   // 진짜 글이 오면 임시 글을 치운다
     await sync(); if (room === m.room) drawMsgs(true);
+    if (!r.dup && m.room !== IDEA_ROOM && worthReading(m.text)) readMsg({ id: r.id, photos: m.photos }, redraw).then(sync).catch(() => {});
   } catch (e) { m.state = 'fail'; m.err = e.message; if (room === m.room) drawMsgs(true); }
 }
 
@@ -124,12 +145,14 @@ function sync() {
       last = r.last; r.jobs.forEach(putJob); const hit = new Set();
       for (const m of r.msgs) {
         const b = msgs[m.room];
+        if (m.kind === 'mark') { const k = JSON.parse(m.text), x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k; hit.add(m.room); continue; }
         if (m.kind === 'gone') { if (b) b.list = b.list.filter((x) => String(x.id) !== m.text); hit.add(m.room); continue; }
         if (b && !b.list.some((x) => x.id === m.id)) { b.list = b.list.filter((x) => x.sentId !== m.id); b.list.push(m); }
+        if (m.kind === 'text' && !m.mine) setTimeout(redraw, FRESH + 500);
         R(m.room).last = { author: m.author, text: m.text, at: m.at }; hit.add(m.room);
       }
-      rooms.forEach((x) => { x.unread = r.unread[x.id] || 0; });
-      if (hit.has(room)) { drawMsgs(true); seen(); }
+      rooms.forEach((x) => { x.unread = r.unread[x.id] || 0; x.left = r.left[x.id] || 0; });
+      if (hit.has(room)) { if (only) loadLeft().catch(() => {}); drawMsgs(true); seen(); }
       drawRooms(); if (r.jobs.length) { calm('paneFind'); calm('sheet'); }
       if (r.msgs.length === 200) again = true;
     } while (again);
@@ -199,15 +222,19 @@ document.addEventListener('click', async (e) => {
   if (v) { $('viewImg').src = '/api/file?key=' + encodeURIComponent(v); showDlg($('viewer')); return; }
   if (unph === 'say') { D().photos.splice(Number(b.dataset.i), 1); drawDraft(); return; }
   if (b.id === 'back') { go(''); return; }
+  if (b.id === 'left') { only = only ? null : { list: [], more: false }; drawRooms(); drawMsgs(); if (only) { try { await loadLeft(); } catch (err) { if (only) only.err = err.message; drawMsgs(); } } bottom(); return; }
   if (b.id === 'jobX') { $('job').close(); return; }
   if (b.id === 'viewX') { $('viewer').close(); return; }
   if (b.id === 'sayGo') { send(); return; }
   if (b.id === 'sayNew' && room === IDEA_ROOM) { openIdea(); return; }
-  if (b.id === 'sayNew') { startNew({ kind: ROOMS[room] && room !== 'all' ? room : '', text: $('box').value.trim(), photos: D().photos }); draft[room] = { text: '', photos: [] }; $('box').value = ''; grow(); drawDraft(); return; }
+  if (b.id === 'sayNew') { startNew({ kind: kindFor(room), text: $('box').value.trim(), photos: D().photos }); draft[room] = { text: '', photos: [] }; $('box').value = ''; grow(); drawDraft(); return; }
   if (m) {
-    const l = msgs[room], x = l && l.list.find((q) => (b.dataset.rid ? q.rid === b.dataset.rid : String(q.id) === b.dataset.id));
+    const l = only || msgs[room], x = l && l.list.find((q) => (b.dataset.rid ? q.rid === b.dataset.rid : String(q.id) === b.dataset.id));
     if (m === 'older') older(); else if (m === 'retry') older(true);
-    else if (m === 'again') push(x); else if (m === 'drop') { l.list.splice(l.list.indexOf(x), 1); drawMsgs(true); } else if (m === 'make') startNew({ kind: room !== 'all' ? room : '', text: x.text });
+    else if (m === 'again') push(x); else if (m === 'drop') { l.list.splice(l.list.indexOf(x), 1); drawMsgs(true); } else if (m === 'make') startNew({ kind: kindFor(room), text: x.text, msgId: x.id });
+    else if (m === 'ai') readMsg(x, redraw).then(sync).catch(() => {});
+    else if (m === 'findjob') { const s = sureStore(S.stores || [], x.mark.note); if (s) findStore(s); else go('find'); }
+    else if (m === 'chat' || m === 'done') { b.disabled = true; try { await post({ op: 'mark', id: x.id, state: m }); await sync(); } catch (err) { b.disabled = false; b.textContent = err.message; } }
     else if (m === 'del') { b.disabled = true; try { await post({ op: 'del', id: x.id }); await sync(); } catch (err) { b.disabled = false; b.textContent = err.message; } }
     return;
   }
@@ -221,7 +248,7 @@ document.addEventListener('change', async (e) => {
 const grow = () => { const t = $('box'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; };
 $('box').addEventListener('input', () => { D().text = $('box').value; grow(); });
 $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isPhone) { e.preventDefault(); send(); } });
-$('msgs').addEventListener('scroll', () => { touched = Date.now(); seen(); }, { passive: true });
+$('msgs').addEventListener('scroll', seen, { passive: true });
 for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d) && $(d).matches(':modal')) $(d).close(); });
 // 뒤를 막지 않고 띄운 창은 브라우저가 Esc 로 닫아 주지 않는다
 document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'job', 'idea'].map($).find((x) => x && x.open); if (d) d.close(); });
@@ -263,7 +290,7 @@ let started = false;
 async function boot() {
   let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
   if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
-  S.me = r.me; S.staff = r.staff; rooms = r.rooms; last = r.last; vapid = r.vapid; $('who').textContent = r.me.name;
+  S.me = r.me; S.staff = r.staff; rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
   gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
   if (started) return; started = true;
   setInterval(recheck, 15e3);
@@ -272,7 +299,25 @@ S.onLogin = showLogin;
 S.onStores = () => document.querySelectorAll('[data-picker]').forEach((h) => h._show && h._show());
 addEventListener('hashchange', () => { inApp = true; if (S.me) route(); });
 wide.addEventListener('change', () => { if (S.me) route(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) { touched = Date.now(); sync().catch(() => {}); seen(); recheck(); loop(); } });
+// ── 저절로 새로고침 ─────────────────────────────────────────────────────
+//   10분 동안 만지지 않았으면 화면을 새로 받아 새 기능이 바로 보이게 한다. 보던 방은 주소에 남아 그대로 열린다.
+//   적던 글·사진, 열어 둔 개선 요청 창이 있으면 미룬다. 서버가 답하지 않을 때도 그대로 둔다.
+const REST = 600e3, born = Date.now(); let refreshing = false;
+for (const x of ['pointerdown', 'keydown', 'input', 'wheel']) addEventListener(x, () => { touched = Date.now(); }, { passive: true, capture: true });
+const writing = () => $('idea').open || !!$('box').value.trim() || Object.values(draft).some((d) => d.text.trim() || d.photos.length) || reading.size > 0 || Object.values(msgs).some((b) => b.list.some((m) => m.state)) || dirty();
+async function freshen() {
+  if (refreshing || !S.me || Date.now() - touched < REST || Date.now() - born < REST || writing()) return;
+  refreshing = true;
+  try {
+    await api('?after=' + last);   // 인터넷이 끊기면 sw.js 가 저장해 둔 화면을 주므로, 서버가 정말 답하는지 먼저 본다
+    const r = await fetch('/talk/', { cache: 'no-store', credentials: 'same-origin' }), ok = r.ok && (await r.text()).includes('/talk/app.js');
+    if (ok && Date.now() - touched >= REST && !writing()) { location.reload(); return; }
+  } catch (_) { /* 다음에 다시 */ }
+  refreshing = false;
+}
+setInterval(freshen, 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) freshen(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) { sync().catch(() => {}); seen(); recheck(); loop(); } });
 // 아이폰은 자판이 올라와도 화면 높이를 줄이지 않는다 → 보이는 만큼만 쓰게 해서 글 쓰는 칸이 가려지지 않게
 if (isIOS && window.visualViewport) {
   const fit = () => { const v = window.visualViewport, a = $('app').style, end = atEnd(); a.height = v.height + 'px'; a.top = v.offsetTop + 'px'; a.bottom = 'auto'; if (end) bottom(); };
