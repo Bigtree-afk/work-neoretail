@@ -119,6 +119,7 @@ export async function onRequestPost({ request, env }) {
         else kept++;
       }
       const merged = [...byId.values()];
+      result.attMoved = await externalizeAttachments(env, merged);
       const serialized = JSON.stringify({ docs: merged, updatedAt: new Date().toISOString() });
       if (serialized.length > 25_000_000) return json({ error: 'payload too large', size: serialized.length }, 413);
       try { await env.STORES_KV.put(DOCS_KEY, serialized); }
@@ -187,6 +188,30 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     return json({ error: 'handler_exception', detail: String(e), stack: e?.stack || '' }, 500);
   }
+}
+
+// 문서 안에 통째로 든 첨부(dataUrl)를 개별 키로 옮기고 문서에는 이름만 남긴다 (2026-12-24)
+//   상신할 때 업로드가 끝나기 전이면 화면이 첨부를 문서에 넣어 보낸다. 그대로 쌓여 문서 묶음이 8.4MB 가 됐고
+//   브라우저 저장 한도(약 5MB)를 넘어 연차·결재 목록이 비어 보였다.
+//   - 개별 저장에 성공한 것만 문서에서 뺀다 (실패하면 그대로 두고 다음 저장 때 다시 시도).
+//   - 문서 updatedAt 을 1 올려, 옛 사본을 가진 화면이 첨부를 되돌려 넣지 못하게 한다.
+//   - 한 번에 max 개까지 (요청당 외부 호출 한도).
+export async function externalizeAttachments(env, docs, max = 20) {
+  let moved = 0;
+  for (const d of docs) {
+    if (!d || !Array.isArray(d.attachments)) continue;
+    let touched = false;
+    for (let i = 0; i < d.attachments.length && moved < max; i++) {
+      const a = d.attachments[i];
+      if (!a || !a.id || !a.dataUrl) continue;
+      try { await env.STORES_KV.put(attKey(a.id), JSON.stringify({ id: String(a.id), name: a.name || '', type: a.type || '', size: a.size || 0, dataUrl: a.dataUrl })); }
+      catch (_) { continue; }
+      const { dataUrl, ...ref } = a;
+      d.attachments[i] = ref; moved++; touched = true;
+    }
+    if (touched) d.updatedAt = mtimeMs(d) + 1;
+  }
+  return moved;
 }
 
 // safeGetJson 과 같은 규칙으로 이미 읽은 원문을 해석 (없거나 null → fallback, BOM 제거 후 재시도)
