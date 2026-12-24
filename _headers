@@ -34,3 +34,13 @@
   Cache-Control: public, max-age=14400, must-revalidate
 /app.css
   Cache-Control: public, max-age=14400, must-revalidate
+
+# ── 받는 분이 여는 제안서: 검색에 나오지 않고, 다른 사이트에 주소를 넘기지 않는다 ──
+/p/*
+  Cache-Control: no-cache, must-revalidate
+  X-Robots-Tag: noindex, nofollow
+  Referrer-Policy: no-referrer
+/proposal/*
+  Cache-Control: no-cache, must-revalidate
+/doc-design/*
+  Cache-Control: no-cache, must-revalidate
