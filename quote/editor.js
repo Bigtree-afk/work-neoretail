@@ -4,6 +4,7 @@
  * mountQuotes(el, host) — host 는 이 화면이 밖에서 빌려 쓰는 것
  *   { api(경로, 본문?) → JSON (실패하면 message 를 담은 Error), photo(url) → Blob|null, me() → 이름,
  *     searchStores(q) → [{id,name,…}], store(id) → 매장, ac: Autocomplete, linkUrl(token) → 고객 주소, copy(글), save(blob, 이름),
+ *     asked: { id, job, store, name, text } | null — 메신저 업무가 넘겨준 것,
  *     canShare(파일?) → 휴대폰 공유창을 쓸 수 있는가, share({title,text,url|files}) }
  */
 import { FROM_KEYS, blankQuote, cleanQuote, missing, publicDoc, addDays, dayText, today, totals, won, VALID_DAYS } from './core.js';
@@ -89,6 +90,7 @@ export async function mountQuotes(el, host) {
         ${f('qtStaff', '담당', q.staff.name, '90px')}${f('qtStaffTel', '담당 전화', q.staff.phone, '130px', 'inputmode="tel"')}
         <label style="width:130px">부가세<select id="qtVat"><option value="별도">단가에 더하기</option><option value="포함" ${q.vat === '포함' ? 'selected' : ''}>단가에 들어 있음</option></select></label>
       </div>
+      ${q.job.id || q.job.text ? `<label class="qt-memo">받은 요청 (직원만 봐요)<textarea id="qtHear" rows="3">${esc(q.job.text)}</textarea></label>` : ''}
       <div class="qt-add"><span class="qt-ac"><input id="quoteItemInput-q" autocomplete="off" placeholder="장비 이름, 모델로 검색해서 넣기" aria-label="장비 검색" data-ac="quoteItem"><span id="quoteItemSuggest-q" class="qt-sug" style="display:none"></span></span><button class="btn btn-outline btn-sm" data-do="blank">직접 입력</button></div>
       <div id="qtRows"></div>
       <label class="qt-memo">비고 (고객에게 보여요)<textarea id="qtMemo" rows="3" placeholder="예: 설치비 포함, 설치는 계약 후 7일 안">${esc(q.memo)}</textarea></label>
@@ -196,7 +198,9 @@ export async function mountQuotes(el, host) {
     host.api('/api/quotes').then((x) => { S.list = x.list; const b = el.querySelector('[data-tab=list]'); if (b) b.textContent = '저장한 견적 ' + S.list.length; }, () => {});
   }
   const leave = (go) => { if (!(S.dirty && (S.q.id || S.q.items.length || S.q.to.name)) && !S.cdirty) return go(); S.next = go; const b = $('#qtSay'); b.className = 'qt-say bad'; b.innerHTML = '저장하지 않은 내용이 있어요 <button class="btn btn-primary btn-sm" data-do="keep">저장하고 넘어가기</button> <button class="btn btn-outline btn-sm" data-do="drop">버리고 넘어가기</button>'; };
-  const share = (d) => host.share(d).then(() => {}, (e) => { if (!e || e.name !== 'AbortError') say('보내기 창을 열지 못했어요. 주소 복사나 저장을 눌러 주세요', true); });
+  const share = (how, d) => host.share(d).then(() => sent(how), (e) => { if (!e || e.name !== 'AbortError') say('보내기 창을 열지 못했어요. 주소 복사나 저장을 눌러 주세요', true); });
+  // 보내기를 누른 것만 안다. 고객이 받았는지는 알 수 없다
+  const sent = (how) => { if (S.q.id) host.api('/api/quotes', { op: 'sent', id: S.q.id, how }).catch(() => {}); };
   const csave = async () => { const r = await host.api('/api/quotes', { op: 'contract', id: S.q.id, contract: { tpl: tplNow().name, values: S.typed } }); S.cdirty = false; return r; };
 
   const DO = {
@@ -211,11 +215,11 @@ export async function mountQuotes(el, host) {
     save: () => run(save, '저장했어요'),
     // 공유창은 누른 그 순간에만 열 수 있다(사파리) → 파일을 먼저 만들어 두고, 보내기는 따로 누른다
     pdf: () => run(async () => { await save(); const d = doc(); S.file = new File([await pdfFile(drawPages(d, await photos(d)))], fileName(d), { type: 'application/pdf' }); return '파일을 만들었어요. 보내거나 저장해 주세요'; }),
-    sendfile: () => share({ files: [S.file], title: S.file.name }),
-    savefile: () => run(async () => (await host.save(S.file, S.file.name)) || '이 기기에 저장했어요'),
-    send: () => share({ title: '견적서', text: `${S.q.to.name} 견적서예요. ${dayText(today(S.link.until))}까지 볼 수 있어요. ${S.q.from.name}`, url: host.linkUrl(S.link.token) }),
+    sendfile: () => share('file', { files: [S.file], title: S.file.name }),
+    savefile: () => run(async () => { const m = await host.save(S.file, S.file.name); sent('file'); return m || '이 기기에 저장했어요'; }),
+    send: () => share('link', { title: '견적서', text: `${S.q.to.name} 견적서예요. ${dayText(today(S.link.until))}까지 볼 수 있어요. ${S.q.from.name}`, url: host.linkUrl(S.link.token) }),
     link: () => run(async () => { await save(); const had = S.link; got(await host.api('/api/quotes', { op: 'link', id: S.q.id, version: S.version })); preview(); return had && had.until > Date.now() ? '고친 내용을 링크에 반영했어요' : '고객 링크를 만들었어요. 아래에서 보내 주세요'; }),
-    copy: () => run(async () => { await host.copy(host.linkUrl(S.link.token)); return '주소를 복사했어요'; }),
+    copy: () => run(async () => { await host.copy(host.linkUrl(S.link.token)); sent('copy'); return '주소를 복사했어요'; }),
     unlink: () => { if (S.sure !== 'unlink') { S.sure = 'unlink'; actions(); return; } run(async () => { const r = await host.api('/api/quotes', { op: 'unlink', id: S.q.id }); S.link = r.link; }, '링크를 끊었어요. 그 주소로는 이제 못 열어요'); },
     remove: () => { if (S.sure !== 'remove') { S.sure = 'remove'; actions(); return; } run(async () => { await host.api('/api/quotes', { op: 'remove', id: S.q.id }); S.list = S.list.filter((x) => x.id !== S.q.id); setTimeout(() => { open(null); say('견적을 지우고 고객 링크도 끊었어요'); }); }); },
     tocontract: () => run(async () => { await save(); S.tab = 'contract'; setTimeout(draw); }),
@@ -246,7 +250,7 @@ export async function mountQuotes(el, host) {
       x[k] = k === 'price' ? (n === '' ? null : Number(n)) : k === 'qty' ? Number(n) : v;
       if (k === 'price') t.classList.toggle('need', n === ''); r.querySelector('strong').textContent = x.price == null ? '' : won(x.price * x.qty) + '원'; touch(); return;
     }
-    const set = { 'quoteStoreInput-q': () => { q.to.name = v; q.storeId = ''; }, qtPerson: () => { q.to.person = v; }, qtStaff: () => { q.staff.name = v; }, qtStaffTel: () => { q.staff.phone = v; }, qtMemo: () => { q.memo = v; }, qtVat: () => { q.vat = v; },
+    const set = { 'quoteStoreInput-q': () => { q.to.name = v; q.storeId = ''; }, qtPerson: () => { q.to.person = v; }, qtStaff: () => { q.staff.name = v; }, qtStaffTel: () => { q.staff.phone = v; }, qtMemo: () => { q.memo = v; }, qtHear: () => { q.job.text = v; }, qtVat: () => { q.vat = v; },
       qtFrom: () => { if (S.suppliers[v]) q.from = { ...S.suppliers[v] }; }, qtValid: () => { if (v) q.valid = v; },
       qtDate: () => { if (!v) return; q.date = v; q.valid = addDays(v, VALID_DAYS); $('#qtValid').value = q.valid; } }[t.id];
     if (set) { set(); touch(); }
@@ -257,5 +261,14 @@ export async function mountQuotes(el, host) {
       try { const j = JSON.parse(await e.target.files[0].text()); if (Array.isArray(j.suppliers)) S.suppliers = j.suppliers; if (Array.isArray(j.templates)) S.src = j.templates; draw(); say('파일을 읽었어요. 확인하고 저장을 눌러 주세요'); } catch (_) { say('읽지 못한 파일이에요', true); }
     }
   });
-  open(null);
+  const a = host.asked;
+  if (!a) { open(null); return; }
+  // 메신저 업무에서 왔다: 그 업무의 견적이 이미 있으면 새로 만들지 않고 연다
+  try {
+    const had = a.id ? a.id : a.job ? ((await host.api('/api/quotes?job=' + encodeURIComponent(a.job))).quotes[0] || {}).id : '';
+    if (had) { open(await host.api('/api/quotes?id=' + encodeURIComponent(had))); if (!a.id) say('이 업무로 만들어 둔 견적을 열었어요'); return; }
+  } catch (e) { open(null); say(e.message, true); return; }
+  open(null); const s = a.store && host.store(a.store);
+  S.q.job = { id: a.job, text: a.text }; S.q.storeId = a.store; S.q.to.name = (s && (s.name || s.storeName)) || a.name;
+  draw();
 }

@@ -12,8 +12,15 @@ async function api(url, body) {
 }
 const stores = () => (typeof window.getStores === 'function' ? window.getStores() || [] : []);
 
+/** 다른 화면이 넘겨준 것: /m/quote/#job=업무번호&store=매장id&name=매장이름&text=요청글  또는  #id=견적id. 요청 글이 서버 기록에 남지 않게 # 뒤로 받는다 */
+function handed() {
+  const p = new URLSearchParams(location.hash.slice(1)), g = (k, n) => (p.get(k) || '').slice(0, n), a = { id: g('id', 80), job: g('job', 80), store: g('store', 80), name: g('name', 80), text: g('text', 2000) };
+  if (!Object.values(a).some(Boolean)) return null;
+  history.replaceState(null, '', location.pathname + location.search); return a;
+}
+
 export const start = (el, more = {}) => mountQuotes(el, {
-  api, save: (b, n) => saveFile(b, n),
+  api, asked: /^\/m\/quote\//.test(location.pathname) ? handed() : null, save: (b, n) => saveFile(b, n),
   photo: async (u) => { const r = await fetch(u).catch(() => null); return r && r.ok ? r.blob() : null; },
   me: () => { for (const k of ['_currentUserName', '_currentAuthName']) { const n = typeof window[k] === 'function' && window[k](); if (n && n !== '익명') return n; } return ''; },
   searchStores: (q) => (typeof window._searchStores === 'function' ? window._searchStores(q, 8) : []).map((s) => ({ ...s, name: s.name || s.storeName || '' })),
