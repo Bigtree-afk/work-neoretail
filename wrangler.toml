@@ -30,6 +30,13 @@ binding = "AI"
 binding = "ATTACHMENTS"
 bucket_name = "ns-attachments"
 
+# 📷 상품 사진 전용 버킷 — 공개 주소 없음. work 에 로그인한 직원만 /api/product-image 로 본다.
+#   네오 자료실(neo-files, aiflyer.uk)과 따로 둔다: 그 사이트는 로그인 없이 보는 곳이고 주소가 정리 대상이다.
+#   ⚠ 배포하기 전에 버킷부터 만든다:  npx wrangler r2 bucket create work-products   (없으면 배포가 실패한다)
+[[r2_buckets]]
+binding = "PRODUCT_PHOTOS"
+bucket_name = "work-products"
+
 # 🗄 작업(jobs) D1 — scripts/jobs-d1/README.md 순서대로 DB 를 만든 뒤 주석을 풀고 database_id 를 채운다.
 #   (바인딩이 없으면 JOBS_BACKEND 와 상관없이 예전 KV 방식 그대로)
 #   2026-12-22 전환: DB 만들고 KV 작업 2,375건 옮김 (내용 동일 확인). 되돌릴 때는 JOBS_BACKEND 만 "kv" 로.
