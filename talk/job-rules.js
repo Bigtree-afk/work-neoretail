@@ -570,7 +570,7 @@ export function applyAction(job, p, who, now) {
     const to = str(p.to, 20), n = to.replace(/\D/g, '');
     if (to && !/^0\d{8,11}$/.test(n)) fail('bad_phone', '받는 분 번호를 다시 확인해 주세요');   // 비워 두면 그 자리에서 확인받는 것
     Object.assign(next, { installAskedAt: new Date(now).toISOString(), installAskedBy: who, installAskedTo: phoneText(n) });
-    add('진행', '매장에 설치 확인을 요청함' + (n ? ' · ' + phoneText(n) : ''), { regStep: 'ask' });
+    add('진행', '매장에 설치 확인을 요청함' + (n ? ' · ' + phoneText(n) : p.qr === true ? ' · 매장에서 QR' : ''), { regStep: 'ask' });
   } else if (p.action === 'installed' && canShip(job)) {
     Object.assign(next, { installOkAt: new Date(now).toISOString(), installOkBy: who });
     // 장비만 보내는 업무는 이것으로 끝. AS 처럼 결과를 고르거나 할 일이 더 있으면 직원이 완료를 누른다

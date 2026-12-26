@@ -254,7 +254,7 @@ function actForm(j, k, th, roots) {
   if (m === 'prep') h += area('메모 (선택)');
   if (m === 'plan') h += `<div class="f two"><input type="date" data-d="date" aria-label="직배 날짜" min="${kstDay(Date.now())}" value="${esc(d.date)}"><input type="time" data-d="time" aria-label="직배 시각 (선택)" value="${esc(d.time)}"></div>` + area('메모 (선택). 예: 도착 30분 전에 전화');
   if (m === 'ship') h += s('sendBy', SEND) + `<div class="f">${date}</div>` + area('메모 (선택). 예: 송장 번호') + pics;
-  if (m === 'ask') h += '<div class="f">매장 사장님이나 점장님이 누를 확인 링크를 만들어요. 로그인 없이 열리고 14일 동안 쓸 수 있어요.</div>' + askTo(j) + (j.installAskedAt ? '<div class="warn">새로 만들면 앞에 보낸 링크는 못 쓰게 돼요.</div>' : '');
+  if (m === 'ask') h += `<div class="f"><b>매장에 같이 있으면</b> 문자 없이 바로 확인받아요.<button type="button" class="go" style="margin-top:6px" data-do="askqr"${busy ? ' disabled' : ''}>QR 보여 주기</button></div><div class="f" style="margin-top:18px"><b>떨어져 있으면</b> 확인 링크를 만들어 보내요. 로그인 없이 열리고 14일 동안 쓸 수 있어요.</div>` + askTo(j) + (j.installAskedAt ? '<div class="warn">새로 만들면 앞에 보낸 링크는 못 쓰게 돼요.</div>' : '');
   if (m === 'sent') h += `<div class="f two"><label>보낸 날${date}</label><label>유효기간<input type="date" data-d="valid" min="${esc(d.date)}" value="${esc(d.valid)}"></label></div><div class="f"><input type="text" inputmode="numeric" data-d="amount" aria-label="금액" placeholder="금액 (원, 선택)" value="${esc(d.amount)}"></div>` + area('메모 (선택). 예: 카톡으로 사장님께 보냄') + pics;
   if (m === 'more') h += '<div class="f">아직 끝나지 않아 더 할 일을 적어요. 업무는 진행 중으로 남아요.</div>' + area('어떤 작업이 더 필요한가요? 예: 부품이 오면 다시 방문') + pics;
   if (m === 'stage') h += `<div class="f">${esc(STAGES[stageNo(j)])}을 마치고 ${esc(STAGES[stageNo(j) + 1])} 단계로 넘어가요.</div>` + area('메모 (선택)') + pics;
@@ -277,27 +277,45 @@ const digits = (s) => String(s || '').replace(/[^\d+]/g, '');
 /** 받는 분: 매장에 적힌 담당자를 눌러 고르거나 번호를 적는다 */
 function askTo(j) {
   const st = storeOf(j) || {}, ps = [...(st.people || [])]; if (j.contactPhone && !ps.some((p) => p.phone === j.contactPhone)) ps.unshift({ name: j.contactName, role: '', phone: j.contactPhone });
-  return `<div class="f"><label for="askTo">전화받은 분 번호</label>${ps.length ? `<div class="seg">${ps.slice(0, 4).map((p) => `<button type="button" data-to="${esc(p.phone)}" aria-pressed="${open.d.to === p.phone}">${esc([p.name, p.role].filter(Boolean).join(' ') || p.phone)}</button>`).join('')}</div>` : ''}<input id="askTo" type="tel" data-d="to" maxlength="20" placeholder="010-0000-0000" value="${esc(open.d.to)}"><small>기록에 남아요. 그 자리에서 바로 확인받을 때는 비워 두세요.</small></div>`;
+  return `<div class="f"><label for="askTo">전화받은 분 번호</label>${ps.length ? `<div class="seg">${ps.slice(0, 4).map((p) => `<button type="button" data-to="${esc(p.phone)}" aria-pressed="${open.d.to === p.phone}">${esc([p.name, p.role].filter(Boolean).join(' ') || p.phone)}</button>`).join('')}</div>` : ''}<input id="askTo" type="tel" data-d="to" maxlength="20" placeholder="010-0000-0000" value="${esc(open.d.to)}"><small>기록에 남아요.</small></div>`;
+}
+/** QR 그림. 주소를 밖으로 보내지 않게 이 화면에서 그린다 (talk/qrcode.js, 처음 쓸 때만 받는다) */
+let qrLib = null;
+function qrSvg(link) {
+  if (!qrLib) return '<div class="qr">QR을 그리는 중이에요</div>';
+  const q = qrLib(0, 'M'); q.addData(link); q.make();
+  const n = q.getModuleCount(); let p = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) p += `M${x + 4} ${y + 4}h1v1h-1z`;
+  return `<div class="qr"><svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="설치 확인 QR" shape-rendering="crispEdges"><path d="${p}"/></svg></div>`;
+}
+async function showQr(o) {
+  o.qr = true; drawAll();
+  if (!qrLib) try { qrLib = (await import('./qrcode.js')).default; } catch (_) { o.qr = false; o.err = 'QR을 그리지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요'; }
+  drawAll();
+  const el = document.querySelector('.qr'); if (el) el.scrollIntoView({ block: 'center' });
 }
 function askBox(j) {
+  if (j.installOkAt) return `<div class="form"><b>✅ 설치 확인을 받았어요</b><div class="f">${esc(j.installOkBy || '')} 님이 확인했어요.</div></div>`;
+  if (open.qr) return `<div class="form"><b>매장 분 휴대폰 카메라로 찍어 주세요</b>${qrSvg(open.link)}
+    <div class="wh">열린 화면에서 성함과 직책을 적고 "설치 확인"을 누르면 잠시 뒤 여기에 나와요.</div>
+    <div class="acts"><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 기기에서 확인받기</a><button type="button" class="mini" data-do="qrlink">링크로 보내기</button></div></div>`;
   const to = digits(open.d.to), sms = 'sms:' + to + (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(askText(j));
   return `<div class="form"><b>확인 링크를 만들었어요${to ? '. 받는 분 ' + esc(open.d.to) : ''}</b>
     <div class="f pre">${esc(askText(j))}</div>
-    <div class="acts">${isPhone && to ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}${navigator.share ? '<button type="button" class="mini" data-do="share">카톡으로 보내기</button>' : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
-    <div class="wh" style="margin-top:6px">${isPhone ? (to ? '' : '문자로 보내려면 번호를 적고 링크를 다시 만들어 주세요. ') : '문자는 휴대폰 메신저에서 보내면 편해요. '}문자가 안 간다고 하면 글을 카톡으로 보내거나(친구만 돼요), 매장에서 바로 확인받아 주세요.</div></div>`;
+    <div class="acts">${isPhone && to ? `<a class="mini on" id="askSms" href="${esc(sms)}">문자로 보내기</a>` : ''}${navigator.share ? '<button type="button" class="mini" data-do="share">카톡으로 보내기</button>' : ''}<button type="button" class="mini" data-do="copyask">글 복사</button><button type="button" class="mini" data-do="qr">QR 보여 주기</button><a class="mini" href="${esc(open.link)}" target="_blank" rel="noopener">이 화면에서 바로 확인받기</a></div>
+    <div class="wh" style="margin-top:6px">${isPhone ? (to ? '' : '문자로 보내려면 번호를 적고 링크를 다시 만들어 주세요. ') : '문자는 휴대폰 메신저에서 보내면 편해요. '}문자가 안 간다고 하면 글을 카톡으로 보내거나(친구만 돼요), 매장에서 QR로 확인받아 주세요.</div>${open.err ? `<div class="err" role="alert">${esc(open.err)}</div>` : ''}</div>`;
 }
 
 const askForm = (j, at) => ({ id: j.id, at, mode: 'ask', rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', to: j.contactPhone || '', photos: [] } });
-async function doAct() {
+async function doAct(qr) {
   const o = open, j = o && cache.get(o.id); if (!j || o.busy) return;
-  const { photos, ...d } = o.d, ask = o.mode === 'ask', body = ask ? { op: 'confirm', rid: o.rid, jobId: j.id, to: o.d.to } : { op: 'act', rid: o.rid, jobId: j.id, action: o.mode, ...d, photos: photoKeys(photos) };
+  const { photos, ...d } = o.d, ask = o.mode === 'ask', body = ask ? { op: 'confirm', rid: o.rid, jobId: j.id, ...(qr ? { qr: true } : { to: o.d.to }) } : { op: 'act', rid: o.rid, jobId: j.id, action: o.mode, ...d, photos: photoKeys(photos) };
   if (!body.rootId) delete body.rootId; if (!ask) delete body.to;
   o.busy = true; o.err = ''; drawAll();
   try {
     const r = await post(body);
     if (!hasRequest(r.job, o.rid)) throw new Error('저장을 확인하지 못했어요. 다시 눌러 주세요');
     putJob(r.job); o.busy = false;
-    if (ask) o.link = r.url; else { setPend(pend().concat({ body, who: S.me.email, at: Date.now(), n: 0 })); if (open === o) open = o.mode === 'ship' ? askForm(r.job, o.at) : null; }   // 출고를 적으면 바로 매장 확인받기로 이어진다
+    if (ask) { o.link = r.url; if (qr) { o.d.to = ''; showQr(o); } } else { setPend(pend().concat({ body, who: S.me.email, at: Date.now(), n: 0 })); if (open === o) open = o.mode === 'ship' ? askForm(r.job, o.at) : null; }   // 출고를 적으면 바로 매장 확인받기로 이어진다
   } catch (e) {
     o.busy = false; o.err = e.message; if (e.code === 'again') o.rid = rid();
     if (['already_done', 'root_closed', 'deleted'].includes(e.code)) refresh(j.id);
@@ -335,7 +353,7 @@ document.addEventListener('click', (e) => {
     } else open = { id, at, mode: act, rid: rid(), err: '', busy: false, link: '', d: { text: '', rootId: '', assignee: whoOf(j), outcome: '', how: '', shipBy: '', sendBy: SEND[j.sendBy] ? j.sendBy : '', time: j.scheduleTime || '', date: act === 'plan' ? j.scheduleDate || '' : kstDay(Date.now()), qty: comma(parseInt(j.supplyQty, 10) || ''), to: j.contactPhone || '', valid: j.quoteValid >= kstDay(Date.now()) ? j.quoteValid : validFrom(kstDay(Date.now())), amount: comma(j.quoteAmount || ''), photos: [] } };
     drawAll(); return;
   }
-  if (go === 'save') save(); else if (go === 'act') doAct();
+  if (go === 'save') save(); else if (go === 'act') doAct(); else if (go === 'askqr') doAct(true); else if (go === 'qr') { open.err = ''; showQr(open); } else if (go === 'qrlink') { open.qr = false; drawAll(); }
   else if (go === 'unstore') { F.store = null; jobsOf = null; drawNew(); $('paneNew').querySelector('[data-picker] input').focus(); }
   else if (go === 'jobtab') { doneTab[at] = !!v; if (open && open.at === at) open = null; (at === 'new' ? drawNew : drawFind)(); }
   else if (go === 'unknown') { F.unknown = true; drawNew(); } else if (go === 'known') { F.unknown = false; drawNew(); }
