@@ -6,6 +6,7 @@ import { BIG, ROOMS, stageOf, sureStore, titleOf, worthReading } from './job-rul
 import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 import { choices, linkTo, picking, readMsg, reading, why } from './read.js';
+import { certMsg, loadSites, msgSites, onlyCert, openSite, readCertMsg, setupSites, siteReading, siteUI } from './sites.js';
 import { docDirty, docsUI, forgetDocs, loadDocs, openDoc, setCount } from './docs.js';
 import { IDEA_ROOM, closeIdea, openIdea, setupIdea } from './idea.js';
 
@@ -100,7 +101,17 @@ function tools(m) {
   if (!m.id || m.state) return '';
   const b = (a, t) => `<button type="button" class="link" data-m="${a}" data-id="${m.id}">${t}</button>`, k = m.mark, del = m.mine ? b('del', '지우기') : '';
   const box = (tag, ...l) => (tag || l.some(Boolean) ? `<span class="tools">${tag}${l.join('')}</span>` : '');
-  if (m.room === IDEA_ROOM || !m.text) return box('', del);
+  if (m.room === IDEA_ROOM) return box('', del);
+  const sites = siteHtml(m); if (!m.text) return sites + box('', del) + (sites ? whyOf(m) : ''); return sites + jobTools(m, k, b, box, del);
+}
+/** 사진이 등록증일 때: 등록된 매장, 또는 등록하기 */
+function siteHtml(m) {
+  if (!S.sitesOn || !m.photos || !m.photos.length) return '';
+  if (siteReading.has(m.id)) return '<span class="tools"><span class="tag">AI가 등록증을 읽는 중</span></span>';
+  if (m.sites) return `<span class="tools">${m.sites.map((s) => `<button type="button" class="tag ${s.check ? 'y' : 'g'}" data-m="site" data-id="${m.id}" data-site-id="${esc(s.id)}">${s.check ? '매장 등록 완료, 확인해 주세요' : s.fresh ? '매장 등록 완료' : '등록된 매장'} · ${esc(s.name)}</button>`).join('')}</span>`;
+  return `<span class="tools"><button type="button" class="link" data-m="cert" data-id="${m.id}">사업자등록증이면 매장 등록</button></span>`;
+}
+function jobTools(m, k, b, box, del) {
   if (reading.has(m.id)) return box('<span class="tag">AI가 읽는 중</span>');
   if (k && k.state === 'job') { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${j && j.aiCheck ? 'AI 등록 완료' : '등록됨'}${j ? ' · ' + esc(j.storeName) : ''}</button>`, del); }
   if (k && (k.state === 'step' || k.state === 'end')) { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${k.state === 'end' ? 'AI 처리 완료' : 'AI 진행 기록 완료'}${j ? ' · ' + esc(j.storeName) : ''}</button>${k.note ? `<button type="button" class="tag y" data-open="${esc(k.jobId)}">아직 완료 전</button>` : ''}`, b('undo', '잘못 연결됨')) + (k.note ? `<small class="why">${esc(k.note)}</small>` : '') + whyOf(m); }
@@ -115,6 +126,8 @@ function tools(m) {
 const FRESH = 30e3;   // 쓴 사람의 화면이 AI 에게 읽히는 동안
 const redraw = () => drawMsgs(true);
 async function loadLeft() { const id = room, r = await api('?left=1&room=' + id); r.jobs.forEach(putJob); if (room === id && only) { only = { list: r.msgs, more: false }; redraw(); } }
+/** 다른 화면에서 매장이 등록됐다는 신호 */
+function siteSync(id) { loadSites(); if (id) msgSites(id).then((l) => { for (const b of [...Object.values(msgs), only]) { const x = b && b.list.find((q) => q.id === id); if (x) x.sites = l.length ? l : undefined; } redraw(); }).catch(() => {}); }
 const link = (t) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
 
 function seen() {
@@ -137,7 +150,9 @@ async function push(m) {
     const r = await post({ op: 'say', rid: m.rid, room: m.room, text: m.text, photos: m.photos }), l = msgs[m.room].list;
     if (l.some((x) => x.id === r.id)) l.splice(l.indexOf(m), 1); else m.sentId = r.id;   // 진짜 글이 오면 임시 글을 치운다
     await sync(); if (room === m.room) drawMsgs(true);
-    if (!r.dup && m.room !== IDEA_ROOM && worthReading(m.text)) readMsg({ id: r.id, photos: m.photos }, redraw).then(sync).catch(() => {});
+    if (r.dup || m.room === IDEA_ROOM) return;
+    if (certMsg(m)) { await readCertMsg({ id: r.id, text: m.text, photos: m.photos }, redraw, why); if (onlyCert(m.text)) { await post({ op: 'mark', id: r.id, state: 'chat' }).catch(() => {}); await sync().catch(() => {}); return; } }
+    if (worthReading(m.text)) readMsg({ id: r.id, photos: m.photos }, redraw).then(sync).catch(() => {});
   } catch (e) { m.state = 'fail'; m.err = e.message; if (room === m.room) drawMsgs(true); }
 }
 
@@ -153,7 +168,7 @@ function sync() {
       last = r.last; r.jobs.forEach(putJob); const hit = new Set(); let paper = false;
       for (const m of r.msgs) {
         const b = msgs[m.room];
-        if (m.kind === 'mark') { const k = JSON.parse(m.text); if (k.doc) { paper = true; continue; } const x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k.state ? k : undefined; hit.add(m.room); continue; }
+        if (m.kind === 'mark') { const k = JSON.parse(m.text); if (k.doc) { paper = true; continue; } if (k.site) { siteSync(k.msg); continue; } const x = b && b.list.find((q) => q.id === k.id); if (x) x.mark = k.state ? k : undefined; hit.add(m.room); continue; }
         if (m.kind === 'gone') { if (b) b.list = b.list.filter((x) => String(x.id) !== m.text); hit.add(m.room); continue; }
         if (b && !b.list.some((x) => x.id === m.id)) { b.list = b.list.filter((x) => x.sentId !== m.id); b.list.push(m); }
         if (m.kind === 'text' && !m.mine) setTimeout(redraw, FRESH + 500);
@@ -242,6 +257,8 @@ document.addEventListener('click', async (e) => {
     if (m === 'older') older(); else if (m === 'retry') older(true);
     else if (m === 'again') push(x); else if (m === 'drop') { l.list.splice(l.list.indexOf(x), 1); drawMsgs(true); } else if (m === 'make') startNew({ kind: kindFor(room), text: x.text, msgId: x.id });
     else if (m === 'ai') readMsg(x, redraw).then(sync).catch(() => {});
+    else if (m === 'site') openSite({ id: b.dataset.siteId });
+    else if (m === 'cert') openSite({ cert: x.photos[0] });
     else if (m === 'pick') choices(x, redraw);
     else if (m === 'link' || m === 'undo') { b.disabled = true; linkTo(m === 'link' ? 'report' : 'undo', x.id, b.dataset.job).then(sync).then(redraw).catch(redraw); }
     else if (m === 'findjob') { const s = sureStore(S.stores || [], x.mark.note); if (s) findStore(s); else go('find'); }
@@ -262,16 +279,17 @@ $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftK
 $('msgs').addEventListener('scroll', seen, { passive: true });
 for (const d of ['job', 'viewer', 'idea']) $(d).addEventListener('click', (e) => { if (e.target === $(d) && $(d).matches(':modal')) $(d).close(); });
 // 뒤를 막지 않고 띄운 창은 브라우저가 Esc 로 닫아 주지 않는다
-document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'job', 'idea'].map($).find((x) => x && x.open); if (d) d.close(); });
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return; const d = ['viewer', 'site', 'job', 'idea'].map($).find((x) => x && x.open); if (d) d.close(); });
 $('job').addEventListener('close', () => { if (location.hash.startsWith('#job-')) { if (inApp) history.back(); else go(''); } });
 $('sayPic').innerHTML = photoBtn('say');
+setupSites(); siteUI.changed = () => { calm('paneFind'); calm('paneNew'); }; siteUI.use = (s) => startNew({ store: s });
 setupIdea(() => { go('room-' + IDEA_ROOM); sync().then(() => { if (room === IDEA_ROOM) bottom(); }).catch(() => {}); });
 
 // ── 로그인 ─────────────────────────────────────────────────────────────
 function gate(msg) { $('app').hidden = !!msg; $('gate').hidden = !msg; $('gateMsg').textContent = msg || ''; if (!msg) { $('gbtn').innerHTML = ''; $('pairBox').hidden = true; } }
 let gsi = null;
 async function showLogin(msg) {
-  S.me = null; clearTimeout(timer); forget(); forgetDocs(); closeJob(); closeIdea();
+  S.me = null; clearTimeout(timer); forget(); forgetDocs(); closeJob(); closeIdea(); $('site').close();
   if (/ Line\/|KAKAOTALK/i.test(navigator.userAgent)) {   // LINE·카톡 안에서는 구글 로그인과 설치가 막힌다
     const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1');
     const kakao = /KAKAOTALK/i.test(navigator.userAgent);
@@ -301,8 +319,8 @@ let started = false;
 async function boot() {
   let r; try { r = await api(''); } catch (e) { if (!(e instanceof LoginNeeded)) gate(e.message + '. 새로고침해 주세요.'); return; }
   if (!r.on) { gate('업무 메신저는 아직 켜지 않았어요.'); return; }
-  S.me = r.me; S.staff = r.staff; S.links = r.links || {}; S.docs = r.docs !== undefined; document.querySelectorAll('[data-go=docs]').forEach((b) => { b.hidden = !S.docs; }); setCount(r.docs || 0); rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
-  gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
+  S.me = r.me; S.staff = r.staff; S.links = r.links || {}; S.sitesOn = !!r.sites; S.docs = r.docs !== undefined; document.querySelectorAll('[data-go=docs]').forEach((b) => { b.hidden = !S.docs; }); setCount(r.docs || 0); rooms = r.rooms; last = r.last; vapid = r.vapid; marksFrom = r.marksFrom; $('who').textContent = r.me.name;
+  gate(''); drawRooms(); drawAll(); drawSet(); if (!document.body.dataset.side) document.body.dataset.side = 'new'; route(); loadStores(); loadSites(); loadProducts(); recheck(); checkSub(); drawHint(); loop();
   if (started) return; started = true;
   setInterval(recheck, 15e3);
 }
@@ -315,7 +333,7 @@ wide.addEventListener('change', () => { if (S.me) route(); });
 //   적던 글·사진, 열어 둔 개선 요청 창이 있으면 미룬다. 서버가 답하지 않을 때도 그대로 둔다.
 const REST = 600e3, born = Date.now(); let refreshing = false;
 for (const x of ['pointerdown', 'keydown', 'input', 'wheel']) addEventListener(x, () => { touched = Date.now(); }, { passive: true, capture: true });
-const writing = () => $('idea').open || !!$('box').value.trim() || Object.values(draft).some((d) => d.text.trim() || d.photos.length) || reading.size > 0 || docDirty() || Object.values(msgs).some((b) => b.list.some((m) => m.state)) || dirty();
+const writing = () => $('idea').open || $('site').open || !!$('box').value.trim() || Object.values(draft).some((d) => d.text.trim() || d.photos.length) || reading.size > 0 || docDirty() || Object.values(msgs).some((b) => b.list.some((m) => m.state)) || dirty();
 async function freshen() {
   if (refreshing || !S.me || Date.now() - touched < REST || Date.now() - born < REST || writing()) return;
   refreshing = true;

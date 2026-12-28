@@ -24,6 +24,7 @@ export const QWEN_MODEL = '@cf/qwen/qwen3.8-27b';
 const NEURONS_PER_INPUT_TOKEN = 0.45 / 1e6 / (0.011 / 1000);
 const NEURONS_PER_OUTPUT_TOKEN = 3.2 / 1e6 / (0.011 / 1000);
 const MAX_INPUT_CHARS = 24000;
+const IMAGE_TOKENS = 4000;      // 긴 변 1600px 사진 한 장의 넉넉한 최대치 (끝나면 실제 값으로 고친다)
 
 const MESSAGES = {
   off: 'AI 기능이 꺼져 있습니다.',
@@ -84,20 +85,22 @@ function classify(e) {
 /**
  * @param env      AI(Workers AI), JOBS_DB(D1), AI_DAILY_NEURONS 필요
  * @param feature  기능 이름 (사용량을 기능별로 셈) 예: 'store-history'
- * @param messages [{ role, content }]
+ * @param messages [{ role, content }]  content 는 글, 또는 글과 사진(data: 주소)을 섞은 목록
  * @returns { ok:true, text, neurons } | { ok:false, reason, message }   — 예외를 던지지 않는다
  */
 export async function runQwen(env, { feature, messages, maxTokens = 400, temperature = 0.2, timeoutMs = 40000 }) {
   const limit = dailyLimit(env);
   if (!env || !env.AI || !env.JOBS_DB || !limit) return fail('off');
 
-  const chars = messages.reduce((n, m) => n + String(m.content || '').length, 0);
+  // 사진은 content 를 [{ type:'text' }, { type:'image_url' }] 로 보낸다. 사진 자체의 길이는 글자로 세지 않는다
+  const parts = messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]));
+  const chars = parts.reduce((n, x) => n + (x.type === 'text' ? String(x.text || '').length : 0), 0), images = parts.filter((x) => x.type === 'image_url').length;
   if (chars > MAX_INPUT_CHARS) return fail('too_long');
 
   const db = env.JOBS_DB;
   const day = usageDay();
   // 한글은 1글자가 1토큰보다 적게 잡힌다(실측 약 0.65) → 1글자 = 1토큰 + 틀 100토큰이면 넉넉
-  const est = (chars + 100) * NEURONS_PER_INPUT_TOKEN + maxTokens * NEURONS_PER_OUTPUT_TOKEN;
+  const est = (chars + 100 + images * IMAGE_TOKENS) * NEURONS_PER_INPUT_TOKEN + maxTokens * NEURONS_PER_OUTPUT_TOKEN;
   try {
     await ensureTable(db);
     if (!(await reserve(db, day, feature, est, limit))) return fail('site_limit');

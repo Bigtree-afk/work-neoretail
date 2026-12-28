@@ -19,6 +19,7 @@ import { runQwen } from '../_shared/qwen.js';
 import { okEndpoint, okKeys } from '../_shared/webpush.js';
 import { actOnJob, failed, json, msgStmt, notify, parse, sha, staffOf, vapidOf } from '../_shared/talk.js';
 import { docsOn, seedDocs, turnCount } from '../_shared/talk-docs.js';
+import { msgSites, sitesOn } from '../_shared/talk-sites.js';
 import { ensureQuotes } from '../_shared/quotes.js';
 import { cleanQuote, totals } from '../../quote/core.js';
 import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isDone, isPhotoKey, isRid, jobSort, kindOf, kstDay, openRoots, quoteDraft, readAi, reportSteps, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
@@ -28,13 +29,14 @@ const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos
 const jobsIn = (r) => (r.results || []).map((x) => parse(x.data)).filter((j) => j && j.id && kindOf(j)).sort(jobSort);
 const roomUrl = (room, jobId) => '/talk/#' + (jobId ? 'job-' + jobId : 'room-' + room);
 
-async function withJobs(db, me, rows) {
+async function withJobs(db, me, rows, env) {
   const msgs = rows.map(({ email, photos, ...m }) => ({ ...m, mine: email === me.email, photos: parse(photos) || [] }));
   const texts = msgs.filter((m) => m.kind === 'text').map((m) => m.id);
   if (texts.length) {
     const marks = new Map((await db.prepare(`SELECT msg_id, state, job_id AS jobId, note, by_name AS "by" FROM talk_marks WHERE msg_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(texts)).all()).results.map(({ msg_id, ...k }) => [msg_id, k]));
     for (const m of msgs) if (marks.has(m.id)) m.mark = marks.get(m.id);
   }
+  if (sitesOn(env)) { const l = await msgSites(db, msgs.filter((m) => m.photos.length).map((m) => m.id)); for (const m of msgs) if (l.has(m.id)) m.sites = l.get(m.id); }
   const ids = [...new Set(msgs.flatMap((m) => [m.jobId, m.mark && m.mark.jobId]).filter(Boolean))];
   const jobs = ids.length ? (await db.prepare(`SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)).all()).results.map((x) => parse(x.data)).filter(Boolean) : [];
   return { msgs, jobs };
@@ -95,15 +97,15 @@ export async function onRequestGet(ctx) {
     await bridge(ctx, me);
     const rows = (await db.prepare(`${MSG} WHERE id > ?1 ORDER BY id LIMIT 200`).bind(after).all()).results || [];
     if (!rows.length) return json({ last: after });
-    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows)), unread: await unreadOf(db, me.email), left: await leftOf(db), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}) });
+    return json({ last: rows[rows.length - 1].id, ...(await withJobs(db, me, rows, env)), unread: await unreadOf(db, me.email), left: await leftOf(db), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}) });
   }
   const room = q.get('room');
   if (room) {
     if (!ROOMS[room]) return json({ error: 'bad_request' }, 400);
-    if (q.get('left')) return json({ ...(await withJobs(db, me, ((await db.prepare(`SELECT m.id, m.room, m.kind, m.email, m.author, m.text, m.job_id AS jobId, m.photos, m.at ${LEFT} AND m.room = ?1 ORDER BY m.id DESC LIMIT 100`).bind(room).all()).results || []).reverse())), more: false });
+    if (q.get('left')) return json({ ...(await withJobs(db, me, ((await db.prepare(`SELECT m.id, m.room, m.kind, m.email, m.author, m.text, m.job_id AS jobId, m.photos, m.at ${LEFT} AND m.room = ?1 ORDER BY m.id DESC LIMIT 100`).bind(room).all()).results || []).reverse(), env)), more: false });
     const before = Number(q.get('before')) || Number.MAX_SAFE_INTEGER;
     const rows = (await db.prepare(`${MSG} WHERE room = ?1 AND id < ?2 AND kind NOT IN ('gone', 'mark') ORDER BY id DESC LIMIT ?3`).bind(room, before, PAGE).all()).results || [];
-    return json({ ...(await withJobs(db, me, rows.reverse())), more: rows.length === PAGE });
+    return json({ ...(await withJobs(db, me, rows.reverse(), env)), more: rows.length === PAGE });
   }
   if (q.get('job')) {
     const r = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(q.get('job').slice(0, 120)).first();
@@ -136,7 +138,7 @@ export async function onRequestGet(ctx) {
   ]);
   const left = await leftOf(db), unread = await unreadOf(db, me.email), off = new Set((mute.results || []).map((r) => r.room));
   return json({
-    on: true, links: linksOf(env), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}), me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
+    on: true, sites: sitesOn(env), links: linksOf(env), ...(docsOn(env) ? { docs: await turnCount(db, me.email) } : {}), me: { email: me.email, name: me.name }, staff: me.staff, last: last.results[0].n, vapid: (await vapidOf(db)).pub, marksFrom: from.results[0].n,
     rooms: Object.entries(ROOMS).map(([id, n]) => { const p = (prev.results || []).find((m) => m.room === id); return { id, name: n, unread: unread[id] || 0, left: left[id] || 0, mute: off.has(id), last: p ? { author: p.author, text: p.text, at: p.at } : null }; }),
   });
 }

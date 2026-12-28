@@ -14,6 +14,8 @@ import { b64urlDecode as unb64, b64urlEncode as b64, verifySession } from '../..
 import { d1JobsPost } from '../../functions/_shared/jobs-d1.js';
 import { onRequestGet as docsGet, onRequestPost as docsPost } from '../../functions/api/talk/docs.js';
 import * as D from '../../talk/doc-rules.js';
+import { onRequestGet as sitesGet, onRequestPost as sitesPost } from '../../functions/api/talk/sites.js';
+import * as T from '../../talk/site-rules.js';
 import { onRequestPost as quotesPost } from '../../functions/api/quotes.js';
 import * as C from '../../talk/job-rules.js';
 
@@ -530,6 +532,44 @@ await t('결재 알림은 정해진 사람에게만', async () => {
   const env = dk(), ks = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' }, hit = [];
   for (const e of ['a', 'b', 'c']) await send(env, { op: 'sub', sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/' + e, keys: ks } }, e + '@example.com');
   await notify(env, 'on', { room: 'docs', from: 'a@example.com', only: ['b@example.com'], title: 't', body: 'b', tag: 'x', url: '/talk/' }, async (u) => { hit.push(u.split('/').pop()); return new Response(null, { status: 201 }); }); assert.deepEqual(hit, ['b']);
+});
+// ── 매장 등록 (사업자번호와 매장은 모두 지어낸 것) ──
+const KEY = (c) => 'images/2026/12/' + c.repeat(32) + '.jpg', BIZ = ['1234567891', '9876543217'].map((b) => { for (let i = 0; i < 10; i++) if (T.bizOk(b.slice(0, 9) + i)) return b.slice(0, 9) + i; });
+const sk = (answer = {}) => { const seen = []; return { seen, ...mk({ TALK_SITES: 'sample', AI_DAILY_NEURONS: '3000', AI: { async run(m, q) { seen.push(q); return { choices: [{ message: { content: JSON.stringify(typeof answer === 'function' ? answer(seen.length) : answer) } }], usage: { neurons: 120 } }; } }, ATTACHMENTS: { async put() {}, async get() { return { arrayBuffer: async () => new Uint8Array([255, 216, 255, 1]).buffer }; } } }) }; };
+const sites = async (env, body, q = '', email = 'a@example.com') => { const r = await (body ? sitesPost : sitesGet)({ env, waitUntil, data: { nsUser: { email } }, request: new Request('https://t.invalid/api/talk/sites' + q, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) }); return { s: r.status, ...(await r.json()) }; };
+const CERT = { cert: true, biz_no: T.fmtBiz(BIZ[0]), biz_name: '노을유통', owner_name: '김하늘', address: '가상시 바람길 1', kind: '소매 / 식료품' };
+const NEWS = (o) => ({ op: 'add', rid: rid(), biz_no: BIZ[0], biz_name: '노을유통', ...o });
+
+await t('매장 등록: 사업자번호로 찾고, 없으면 등록하고, 지점은 지점명으로 나눈다', async () => {
+  const env = sk(); assert.equal((await sites(mk(), { op: 'find', biz_no: BIZ[0] })).error, 'off');
+  assert.equal((await sites(env, { op: 'find', biz_no: '1234567890' })).error, 'biz_no'); assert.deepEqual((await sites(env, { op: 'find', biz_no: T.fmtBiz(BIZ[0]) })).sites, []);
+  const b = NEWS({ sign_name: '노을마트', branch_name: '별빛점', owner_phone: '010-0000-0001', aliases: '노을, 별빛노을' }), two = await Promise.all([sites(env, b), sites(env, b)]);
+  assert.deepEqual([two[0].site.id, two[0].site.name, two[0].site.aliases, two[0].site.owner_phone], [two[1].site.id, '노을마트 별빛점', ['노을', '별빛노을'], '01000000001']);
+  assert.equal((await sites(env, NEWS({ branch_name: '별빛점' }))).error, 'exists'); assert.equal((await sites(env, NEWS({ branch_name: '바람점' }))).s, 200); assert.equal((await sites(env, { op: 'find', biz_no: BIZ[0] })).sites.length, 2);
+  for (const [o, e] of [[{ biz_no: '' }, 'biz_no'], [{ biz_name: ' ' }, 'biz_name'], [{ owner_phone: '02-000-0000' }, 'owner_phone'], [{ email: '메일' }, 'email']]) assert.equal((await sites(env, NEWS(o))).error, e);
+  assert.equal((await sites(env, null)).sites[1].name, '노을마트 별빛점');
+});
+await t('매장 정보: 사람이 적은 값이 우선이고, 바뀐 기록과 남은 정보를 보여 준다', async () => {
+  const env = sk(), s = (await sites(env, NEWS())).site; assert.deepEqual(s.lacks, ['대표자', '주소', '전화번호', '이메일', '사업자등록증', 'TID']);
+  env.JOBS_DB.raw.prepare('INSERT INTO talk_site_vans VALUES (?, ?, ?, ?)').run('1600000001', BIZ[0], 'KOCES_개인', 'POS0000001');
+  const r = await sites(env, { op: 'put', id: s.id, email: 'A@example.com', address: '가상시 1' }, '', 'b@example.com'); assert.deepEqual([r.site.email, r.site.vans[0].tid, r.site.lacks], ['a@example.com', '1600000001', ['대표자', '전화번호', '사업자등록증']]);
+  assert.deepEqual([r.site.log.at(-1).by, r.site.log.at(-1).set.address], ['오솔길', ['', '가상시 1']]);
+  const m = T.mergeSite({ address: '가상시 1', owner_name: '' }, { address: '가상시 2', owner_name: '김하늘' }, { auto: true, via: '등록증', by: 'x', now: 1 }); assert.deepEqual([m.site.address, m.site.owner_name, m.differ[0].now], ['가상시 1', '김하늘', '가상시 2']);
+});
+await t('대화방의 사업자등록증: 읽어서 등록하고, 다시 올리면 빈칸만 채운다', async () => {
+  const env = sk((i) => (i < 3 ? CERT : { ...CERT, address: '다른시 2' })), say = async (k) => (await send(env, { op: 'say', rid: rid(), room: 'all', text: '사업자등록증', photos: [KEY(k)] })).id, a = await say('a'), b = await say('b');
+  const r = await sites(env, { op: 'msg', id: a, key: KEY('a') }); assert.deepEqual([r.site.name, r.site.check, r.site.createdBy, r.site.cert], ['노을유통', true, '한바다', KEY('a')]);
+  const q = env.seen[0].messages; assert.match(q[1].content[0].image_url.url, /^data:image\/jpeg;base64,\/9j\/AQ==$|^data:image\/jpeg;base64,/); assert.match(q[0].content, /생년월일/);
+  await sites(env, { op: 'msg', id: a, key: KEY('a') }); assert.equal((await sites(env, null)).sites.length, 1);
+  const d = await sites(env, { op: 'msg', id: b, key: KEY('b') }, '', 'b@example.com'); assert.deepEqual([d.site.address, d.differ[0].k, d.site.cert], ['가상시 바람길 1', 'address', KEY('a')]);
+  const l = (await get(env, '?room=all')).msgs; assert.deepEqual(l.map((m) => [m.sites[0].name, m.sites[0].fresh]), [['노을유통', true], ['노을유통', false]]);
+  assert.equal((await sites(env, { op: 'put', id: r.site.id })).site.check, undefined); assert.equal((await sites(env, { op: 'msg', id: a, key: KEY('c') })).error, 'bad_request');
+});
+await t('등록증을 덜 읽었으면 사람에게 맡기고, 주민번호는 버린다', async () => {
+  const bad = sk({ ...CERT, biz_no: '123-45-00000' }), id = (await send(bad, { op: 'say', rid: rid(), room: 'all', text: '등록증', photos: [KEY('a')] })).id, r = await sites(bad, { op: 'msg', id, key: KEY('a') }); assert.ok(r.bad); assert.equal((await sites(bad, null)).sites.length, 0);
+  assert.equal((await sites(sk({ cert: false }), { op: 'read', key: KEY('a') })).error, 'not_cert'); assert.equal((await sites(bad, { op: 'read', key: '../x' })).error, 'bad_request');
+  assert.equal(T.readCert(JSON.stringify({ ...CERT, owner_name: '김하늘 000000-0000000' })).fields.owner_name, '김하늘'); assert.equal(T.readCert('음'), null);
+  assert.deepEqual(['사업자등록증', '신규 매장 사업자 등록증입니다.', '사업자등록증 첨부, 포스 2대 설치 부탁'].map(T.onlyCert), [true, true, false]);
 });
 await Promise.all(later);
 console.log(`\n${n}개 통과`);

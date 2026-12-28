@@ -6,6 +6,8 @@ import {
   kindOf, kstDay, lineText, looksSecret, missingOf, nearStores, needsCheck, needsDeposit, normThread, planText, quoteOver, quoteText, rootDone, rootsOf, stageNo, stageOf, titleOf, todoOf, validFrom, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, showDlg, store, thumbs } from './base.js';
+import { openSite, siteOf } from './sites.js';
+import { bizOk } from './site-rules.js';
 
 const BIGS = Object.fromEntries(Object.entries(BIG).map(([k, v]) => [k, v.name]));
 const newForm = () => ({ kind: '', sub: '', todo: [], cost: '', eqOpen: false, msgId: 0, edit: null, store: null, unknown: false, name: '', phone: '', contact: '', text: '', urgency: '', assignee: '', asEquip: '', items: [{ type: ITEMS[0].type, qty: '', etcName: '' }], equip: [], sendBy: '', eqQ: '', eqCat: '', amount: '', photos: [], rid: rid(), from: '' });
@@ -135,7 +137,7 @@ export function drawNew() {
       : F.unknown ? `<div class="warn">매장은 나중에 확인해도 돼요. 들은 이름과 전화번호를 적어 주세요.</div>
         <div class="two" style="margin-top:8px"><input type="text" data-f="name" maxlength="100" placeholder="들은 매장 이름" aria-label="들은 매장 이름" value="${esc(F.name)}"><input type="tel" data-f="phone" maxlength="30" placeholder="전화번호" aria-label="전화번호" value="${esc(F.phone)}"></div>
         <button type="button" class="link" data-do="known">매장 찾아서 고르기</button>`
-      : `${check && F.name ? `<div class="warn" style="margin:0 0 8px">글에 적힌 이름: ${esc(F.name)}</div>${nearBox()}` : ''}<div data-picker="new"></div>${check ? '' : '<button type="button" class="link" data-do="unknown">매장을 모르겠어요</button>'}`}
+      : `${check && F.name ? `<div class="warn" style="margin:0 0 8px">글에 적힌 이름: ${esc(F.name)}</div>${nearBox()}` : ''}<div data-picker="new"></div>${check ? '' : '<button type="button" class="link" data-do="unknown">매장을 모르겠어요</button>'}${S.sitesOn ? ' <button type="button" class="link" style="margin-left:12px" data-do="newsite">새 매장 등록</button>' : ''}`}
     </div>` : F.kind ? '' : '<p class="none">업무를 고르고, 매장을 고르고, 적으면 대화방에 올라가고 work에 업무로 등록돼요.</p>'}
     ${!check && F.store && jobsOf ? jobsOf.err ? `<div class="err">${esc(jobsOf.err)}</div>` : !jobsOf.jobs ? '<div class="none">이 매장의 업무를 찾는 중이에요</div>'
       : jobsOf.jobs.length ? `<div class="f"><span class="lb">이 매장의 업무</span>${jobTabs(jobsOf.jobs, 'new')}</div>` : '' : ''}
@@ -198,11 +200,13 @@ const fromJob = (j, kind) => ({ kind, from: j.id, contact: j.contactName || '', 
 export function drawFind() {
   const el = $('paneFind'); if (!el) return;
   const l = find.jobs || [];
-  el.innerHTML = `<h2>매장 찾아 이어 처리</h2>${find.store ? storeLine(find.store, 'unfind') : '<div data-picker="find"></div>'}
+  el.innerHTML = `<h2>매장 찾아 이어 처리</h2>${find.store ? storeLine(find.store, 'unfind') : '<div data-picker="find"></div>'}${siteBtn(find.store)}
     <div class="f"><span class="lb">${find.store ? '이 매장의 업무' : '최근 업무'}</span>${find.err ? `<div class="err">${esc(find.err)}</div>` : !find.jobs ? '<div class="none">찾는 중이에요</div>' : l.length ? jobTabs(l, 'find') : '<div class="none">아직 업무가 없어요</div>'}</div>`;
   const p = el.querySelector('[data-picker]');
   if (p) picker(p, '상호, 주소, 대표자, 사업자번호', (s) => { find = { store: s, jobs: null, err: '' }; doneTab.find = false; drawFind(); loadFind(); });
 }
+/** 고른 매장이 관제에 있으면 정보를 열고, 없으면 등록하게 한다 */
+const siteBtn = (st) => { if (!S.sitesOn) return ''; const s = siteOf(st); return `<div class="acts"><button type="button" class="mini" data-do="${s ? 'site' : st ? 'addsite' : 'newsite'}">${s ? '매장 정보 보기·고치기' : st ? '이 매장을 관제에 등록' : '새 매장 등록'}</button></div>`; };
 /** 글에 적힌 매장의 업무를 연다 (등록된 업무를 바꾸자는 글에서) */
 export function findStore(s) { find = { store: s, jobs: null, err: '' }; doneTab.find = false; drawFind(); hooks.go('find'); loadFind(); }
 export async function loadFind() {
@@ -358,6 +362,9 @@ document.addEventListener('click', (e) => {
   else if (go === 'unstore') { F.store = null; jobsOf = null; drawNew(); $('paneNew').querySelector('[data-picker] input').focus(); }
   else if (go === 'jobtab') { doneTab[at] = !!v; if (open && open.at === at) open = null; (at === 'new' ? drawNew : drawFind)(); }
   else if (go === 'unknown') { F.unknown = true; drawNew(); } else if (go === 'known') { F.unknown = false; drawNew(); }
+  else if (go === 'newsite') openSite(b.closest('#paneNew') ? { pick: (s) => { F.store = s; F.unknown = false; formErr = ''; if (!F.edit) loadJobsOf(s); drawNew(); } } : {});
+  else if (go === 'site') openSite({ id: siteOf(find.store).id });
+  else if (go === 'addsite') { const s = find.store, biz = bizOk(s.bizNo); openSite({ pick: findStore, workId: s.id, biz, ...(biz ? {} : { step: 'form', f: { biz_name: s.name, address: s.address, owner_name: s.ceo } }) }); }
   else if (go === 'near') { F.store = (S.stores || []).find((s) => String(s.id) === b.dataset.id) || null; formErr = ''; drawNew(); }
   else if (go === 'unfind') { find = { store: null, jobs: null, err: '' }; doneTab.find = false; drawFind(); loadFind(); $('paneFind').querySelector('input').focus(); }
   else if (go === 'additem') { if (F.items.length < 10) F.items.push({ type: ITEMS[0].type, qty: '', etcName: '' }); drawNew(); }
