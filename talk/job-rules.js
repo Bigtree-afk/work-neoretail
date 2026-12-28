@@ -188,7 +188,7 @@ export const quoteText = (j) => (kindOf(j) !== 'quote' ? '' : [...(j.quoteSentAt
 /** 견적서·제안서 화면에 넘길 내용. 전화번호나 처리 기록은 넣지 않는다 */
 export const quoteDraft = (j) => ({ jobId: j.id, sub: j.sub || 'quote', storeId: j.storeId || '', storeName: j.storeId || !j.unregistered || j.storeName !== '매장 확인 필요' ? j.storeName || '' : '', text: j.notes || '', quoteId: j.quoteId || '', items: (Array.isArray(j.equipment) ? j.equipment : []).filter((e) => e && e.name).map((e) => ({ productId: e.productId || '', name: e.name, qty: qtyNum(e.qty) })) });
 export const subName = (j) => { const k = kindOf(j); if (k === 'as') return AS_OUT[j.asOutcome] || ''; const x = BIG[k] && BIG[k].subs[j.sub]; return x ? x[0] : ''; };
-/** Qwen 이 등록해 아직 사람이 확인하지 않은 업무 */
+/** AI 가 등록해 아직 사람이 확인하지 않은 업무 */
 export const needsCheck = (j) => !!(j && j.aiCheck && !j.checkedAt) && !isDone(j);
 
 /** 화면에 보일 단계 이름 */
@@ -287,7 +287,7 @@ export const threadIdOf = (rid, i) => 'TR-talk-' + rid + (i ? '-' + i : '');
 export function buildJobs(p, who, now) {
   if (!isRid(p && p.rid)) fail('bad_request', '요청 번호가 올바르지 않아요');
   if (!Object.hasOwn(KINDS, String(p.kind || ''))) fail('need_kind', '업무를 골라 주세요');
-  const ai = p.ai === true;   // Qwen 이 읽어 등록: 모르는 칸은 비워 두고 사람에게 확인받는다
+  const ai = p.ai === true;   // AI 가 읽어 등록: 모르는 칸은 비워 두고 사람에게 확인받는다
   const st = p.store && typeof p.store === 'object' ? p.store : {};
   const storeId = str(st.id, 80), known = !!storeId;
   const contactName = str(p.contactName, 40), contactPhone = str(p.contactPhone, 30);
@@ -363,7 +363,7 @@ function shapeOf(p, st, { ts, now, ai, item, first = true }) {
   };
 }
 
-// ── 글을 읽어 등록 (Qwen) ───────────────────────────────────────────────
+// ── 글을 읽어 등록 (AI) ───────────────────────────────────────────────
 /** 업무인지 볼 만한 글인가. "." 이나 "네" 처럼 짧은 글은 업무로 보지 않는다 */
 export const worthReading = (t) => (String(t || '').match(/[가-힣A-Za-z0-9]/g) || []).length >= 4 || /완료|입금|출고/.test(String(t || ''));
 const PHONE = /(?:\+?82[-. ]?|0)\d{1,3}[-. )]?\d{3,4}[-. ]?\d{4}(?!\d)/g;

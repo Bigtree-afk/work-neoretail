@@ -326,7 +326,7 @@ await t('재고조사: 상담, 일정, 조사, 인건비 정산, 수금 순서�
   for (let i = 0; i < 4; i++) { j = (await send(env, act(j, 'stage'))).job; seen.push(C.stageOf(j)); } assert.deepEqual(seen, ['상담', '일정', '조사', '인건비 정산', '수금']); assert.equal((await send(env, act(j, 'stage'))).error, 'last_stage'); assert.equal((await send(env, act(j, 'done'))).job.completed, true);
 });
 
-// ── 등록 안 된 글, Qwen (답은 지어낸 것) ──
+// ── 등록 안 된 글, AI (답은 지어낸 것) ──
 const AI = (answer, o) => { const seen = [], env = mk({ AI_DAILY_NEURONS: '3000', AI: { async run(_, q) { seen.push(q.messages.map((m) => m.content).join('\n')); return { choices: [{ message: { content: typeof answer === 'string' ? answer : JSON.stringify(answer) }, finish_reason: 'stop' }], usage: { neurons: 60 } }; } }, ...o }); return { env, seen }; };
 const work = { t: 'work', big: 'supplies', sub: 'pos', store: '노을마트', items: ['pos'], equip: [], todo: ['ship', '__proto__'], cost: 'prepaid', urgent: '', staff: '오솔길' };
 await t('등록 안 된 글: 등록하거나 업무 아님을 누를 때까지 세고, 다른 화면에도 바로 바뀜', async () => {
@@ -337,7 +337,7 @@ await t('등록 안 된 글: 등록하거나 업무 아님을 누를 때까지 �
   const v = (await get(env, '?room=all')); assert.ok(v.msgs.every((m) => m.kind !== 'mark')); assert.equal(v.msgs[0].mark.jobId, j.id); assert.ok(v.jobs.some((x) => x.id === j.id)); assert.equal((await get(env, '', {}, 'b@example.com')).rooms[0].unread, un);
   assert.equal((await send(env, { op: 'mark', id: a.id, state: 'chat' })).error, 'already'); assert.equal((await send(env, { op: 'mark', id: a.id, state: 'job' })).s, 400);
 });
-await t('Qwen: 전화번호는 보내지 않고, 아는 값만 받고, 등록은 확인 요청으로 한 번만', async () => {
+await t('AI: 전화번호는 보내지 않고, 아는 값만 받고, 등록은 확인 요청으로 한 번만', async () => {
   const { env, seen } = AI(work), m = await send(env, say({ text: '노을마트 용지 3박스 선불 010-0000-0000 비번 abcd1234' })), r = await send(env, { op: 'ai', id: m.id }); assert.ok(!/0000|abcd1234/.test(seen[0].split('방] ')[1])); assert.match(seen[0], /3박스/);
   assert.deepEqual(r.read, { t: 'work', kind: 'supplies', sub: 'pos', store: '노을마트', items: ['소모품/POS용지'], equip: [], todo: ['ship'], cost: 'prepaid', urgency: '', assignee: '오솔길' });
   const b = { op: 'create', ai: true, msgId: m.id, rid: 'aimsg000000000001', kind: 'supplies', sub: 'pos', store: S, text: r.text, items: [{ type: '소모품/POS용지', qty: '3' }], mode: 'prepaid', cost: 'prepaid', todo: ['ship'] };
@@ -347,17 +347,17 @@ await t('Qwen: 전화번호는 보내지 않고, 아는 값만 받고, 등록은
   const c = (await send(env, act(j, 'check', { kind: 'supplies', store: { id: 'S2', name: '푸른들' }, items: [{ type: '소모품/단말용지', qty: '3' }], mode: 'postpaid' }), 'b@example.com')).job;
   assert.deepEqual([c.storeId, c.type, c.supplyQty, c.supplyMode, c.checkedBy, C.needsCheck(c), c.unregistered], ['S2', '소모품/단말용지', 3, 'postpaid', '오솔길', false, false]); assert.equal((await send(env, act(j, 'check', { kind: 'supplies' }))).s, 400);
 });
-await t('Qwen: 매장과 종류를 모르면 비워 두고 등록, 확인하며 종류를 바꾸면 앞 칸이 지워지고 방도 바뀜', async () => {
+await t('AI: 매장과 종류를 모르면 비워 두고 등록, 확인하며 종류를 바꾸면 앞 칸이 지워지고 방도 바뀜', async () => {
   const env = mk(), m = await send(env, say({ text: '포스 하나 보내 주세요' })), b = { op: 'create', ai: true, msgId: m.id, rid: rid(), kind: 'sale', sub: '', store: { name: '' }, text: '포스 하나 보내 주세요', equip: [{ name: '포스' }], todo: ['ship'] };
   const j = (await send(env, b)).jobs[0]; assert.deepEqual(C.missingOf(j), ['매장 확인', '확인 요청', '세부 업무', '보내는 방법', '대수 확인']); assert.equal((await send(env, act(j, 'check', { kind: 'as', text: '포스가 꺼져요' }))).error, 'need_store');
   const c = (await send(env, act(j, 'check', { kind: 'as', store: S, text: '포스가 꺼져요', assignee: '오솔길' }))).job; assert.deepEqual([C.kindOf(c), c.lineCategory, c.sub, c.todo, C.whoOf(c), c.asRequest], ['as', 'pos_as', undefined, undefined, '오솔길', '포스가 꺼져요']); assert.equal(M(() => [], {}).classifyJobCategory(c), 'as'); assert.equal((await get(env, '?room=as')).msgs.length, 1);
   const n = await send(env, say({ text: '고마워요 잘 받았어요' })), k = (await send(env, { ...b, rid: rid(), msgId: n.id })).jobs[0], d = (await send(env, act(k, 'drop'))).job; assert.equal(C.isDone(d), true); assert.equal((await send(env, act(c, 'drop'))).s, 400);
 });
-await t('Qwen: 업무가 아니면 표시만 하고, 상한에 닿거나 답이 이상하면 글이 등록 안 됨으로 남음', async () => {
+await t('AI: 업무가 아니면 표시만 하고, 상한에 닿거나 답이 이상하면 글이 등록 안 됨으로 남음', async () => {
   for (const [ans, state] of [[{ t: 'chat' }, 'chat'], [{ t: 'change', store: '노을마트' }, 'change']]) { const { env } = AI(ans), m = await send(env, say({ text: '노을마트 두 개로 바꿔 주세요' })); await send(env, { op: 'ai', id: m.id }); const k = (await get(env, '?room=all')).msgs[0].mark; assert.equal(k.state, state); assert.equal(((await get(env)).rooms[0].left), state === 'change' ? 1 : 0); assert.equal(count(env), 0); }
   for (const [ans, o, why] of [['모르겠어요', {}, 'unclear'], [{ t: 'work', big: 'constructor' }, {}, 'unclear'], [work, { AI_DAILY_NEURONS: '10' }, 'site_limit'], [work, { AI: undefined }, 'off']]) { const { env } = AI(ans, o), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, { op: 'ai', id: m.id }); assert.deepEqual([r.ok, r.reason], [false, why]); assert.equal((await get(env)).rooms[0].left, 1); }
 });
-await t('Qwen 이 비용을 이상하게 답하면 글에 적힌 말로 정함', () => { const f = (cost, text) => C.readAi(JSON.stringify({ ...work, cost }), [], text).cost; assert.deepEqual([f('cost', '2박스 무상'), f('', '선불인지 후불인지'), f('postpaid', '무상'), f('cost', '')], ['support', '', 'postpaid', '']); });
+await t('AI 가 비용을 이상하게 답하면 글에 적힌 말로 정함', () => { const f = (cost, text) => C.readAi(JSON.stringify({ ...work, cost }), [], text).cost; assert.deepEqual([f('cost', '2박스 무상'), f('', '선불인지 후불인지'), f('postpaid', '무상'), f('cost', '')], ['support', '', 'postpaid', '']); });
 await t('글에 적힌 매장 이름은 하나로 뚜렷할 때만 고름', async () => {
   const l = ['노을마트', '노을마트 별빛점', '(주)푸른들', '별마루', '별마루'].map((name, i) => ({ id: 'S' + i, name, aliases: i === 2 ? ['들마트'] : [] })), f = (q) => (C.sureStore(l, q) || {}).id;
   assert.deepEqual(['노을 마트', '별빛점', '푸른들', '들마트', '별마루', '노을', '없는집', ''].map(f), ['S0', 'S1', 'S2', 'S2', undefined, undefined, undefined, undefined]);
@@ -450,7 +450,7 @@ await t('AI 보고: 업무가 하나로 뚜렷할 때만 스스로 고르고, �
   assert.deepEqual([f([a, b], 'as'), f([a, b]), f([a, d]), f([a, J(4, 'as')], 'as'), f([b], 'as'), f([d]), f([])], [1, undefined, 1, undefined, 2, undefined, undefined]);
   const env = mk(), j = (await send(env, AS())).jobs[0], r = await send(env, act(j, 'note', { text: '가', ai: true, msgId: 1, quiet: true })); assert.equal(r.job.thread.at(-1).ai, undefined); assert.equal((await get(env, '?room=as')).msgs.length, 2); assert.equal((await send(env, act(j, 'undo', { msgId: 1 }))).s, 400); assert.equal((await send(env, { op: 'report', id: 999, jobId: j.id })).s, 410);
 });
-await t('Qwen 등록은 다른 사람이 눌러도 글을 쓴 사람이 등록한 것으로 남음', async () => {
+await t('AI 등록은 다른 사람이 눌러도 글을 쓴 사람이 등록한 것으로 남음', async () => {
   const { env } = AI(work), m = await send(env, say({ text: '노을마트 용지 주세요' })), r = await send(env, SUP({ ai: true, msgId: m.id }), 'b@example.com'); assert.equal(r.jobs[0].createdBy, '한바다'); assert.equal((await get(env, '?room=supplies')).msgs[0].author, '한바다');
 });
 await t('대화방: 나누기 전 "장비·설치" 방의 글은 설치와 장비 판매로 옮겨지고, 읽은 곳과 알림 끔도 이어짐', async () => {

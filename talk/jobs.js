@@ -125,7 +125,7 @@ export function drawNew() {
       ${foot('바꾼 장비로 저장')}<button type="button" class="link" data-do="unedit">바꾸지 않고 돌아가기</button>`;
     return;
   }
-  el.innerHTML = `${saved ? savedBox() : ''}<h2>${check ? 'Qwen이 등록한 업무 확인' : '새 업무 등록'}</h2>
+  el.innerHTML = `${saved ? savedBox() : ''}<h2>${check ? 'AI가 등록한 업무 확인' : '새 업무 등록'}</h2>
     ${check ? `<div class="f pre">${esc((rootsOf(normThread(j))[0] || {}).text || '')}</div><div class="none">틀린 칸을 고치고 수량을 적은 뒤 확인을 눌러 주세요.</div>` : ''}
     ${seg('kind', BIGS, F.kind, 'big').replace(/<\/div>$/, check || !S.docs ? '$&' : '<button type="button" data-doc="new">전자결재</button>$&')}
     ${Object.keys(subs).length && F.kind !== 'supplies' ? `<div class="f"><span class="lb">세부 업무</span>${seg('sub', subs, F.sub)}</div>` : ''}
@@ -165,7 +165,7 @@ async function save() {
   } catch (e) { formErr = e.message; if (e.code) F.sent = ''; }
   saving = false; drawAll(); if (saved && !formErr) $('paneNew').scrollTop = 0;
 }
-/** 이미 등록한 업무를 고친다: Qwen 이 등록한 내용 확인, 장비 바꾸기 */
+/** 이미 등록한 업무를 고친다: AI 가 등록한 내용 확인, 장비 바꾸기 */
 async function saveEdit() {
   const f = F, j = cache.get(f.edit.id), th = normThread(j), root = rootsOf(th).find((r) => !rootDone(th, r.threadId));
   const body = { op: 'act', rid: f.rid, jobId: j.id, action: f.edit.action, ...(root ? { rootId: root.threadId } : {}), text: f.text, equip: f.equip, sendBy: f.sendBy, photos: photoKeys(f.photos),
@@ -223,7 +223,7 @@ export function jobCard(j, at) {
     ${full && j.contactPhone ? `<div class="wh">전화한 분 ${esc(j.contactName || '')} <a href="tel:${esc(String(j.contactPhone).replace(/[^\d+]/g, ''))}">${esc(j.contactPhone)}</a></div>` : ''}
     ${!full && roots.length > 1 ? `<div class="wh">요청 ${roots.length}개</div>` : ''}
     ${show.length ? `<div class="log">${show.map((e) => `<div${e.byStore ? ' class="bs"' : ''}><i>${esc(e.ts)} ${esc(e.author || '')}${e.ai ? ' · AI가 적음' : ''}</i>${esc(e.text || e.status)}${full ? pics(e) : ''}</div>`).join('')}</div>` : ''}
-    ${needsCheck(j) ? `<div class="warn">Qwen이 글을 읽고 등록했어요. 매장, 업무 종류, 품목이 맞는지 보고 수량을 적어 주세요.<div class="acts"><button type="button" class="mini on" data-act="check" data-id="${esc(j.id)}">확인하기</button><button type="button" class="mini" data-act="drop" data-id="${esc(j.id)}" data-at="${at}">업무가 아니에요</button></div></div>` : ''}
+    ${needsCheck(j) ? `<div class="warn">AI가 글을 읽고 등록했어요. 매장, 업무 종류, 품목이 맞는지 보고 수량을 적어 주세요.<div class="acts"><button type="button" class="mini on" data-act="check" data-id="${esc(j.id)}">확인하기</button><button type="button" class="mini" data-act="drop" data-id="${esc(j.id)}" data-at="${at}">업무가 아니에요</button></div></div>` : ''}
     <div class="acts">${acts(j, at, on, done, k)}</div>${on ? actForm(j, k, th, roots) : ''}</article>`;
 }
 function acts(j, at, on, done, k) {

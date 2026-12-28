@@ -101,7 +101,7 @@ function tools(m) {
   const b = (a, t) => `<button type="button" class="link" data-m="${a}" data-id="${m.id}">${t}</button>`, k = m.mark, del = m.mine ? b('del', '지우기') : '';
   const box = (tag, ...l) => (tag || l.some(Boolean) ? `<span class="tools">${tag}${l.join('')}</span>` : '');
   if (m.room === IDEA_ROOM || !m.text) return box('', del);
-  if (reading.has(m.id)) return box('<span class="tag">Qwen이 읽는 중</span>');
+  if (reading.has(m.id)) return box('<span class="tag">AI가 읽는 중</span>');
   if (k && k.state === 'job') { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${j && j.aiCheck ? 'AI 등록 완료' : '등록됨'}${j ? ' · ' + esc(j.storeName) : ''}</button>`, del); }
   if (k && (k.state === 'step' || k.state === 'end')) { const j = cache.get(k.jobId); return box(`<button type="button" class="tag g" data-open="${esc(k.jobId)}">${k.state === 'end' ? 'AI 처리 완료' : 'AI 진행 기록 완료'}${j ? ' · ' + esc(j.storeName) : ''}</button>${k.note ? `<button type="button" class="tag y" data-open="${esc(k.jobId)}">아직 완료 전</button>` : ''}`, b('undo', '잘못 연결됨')) + (k.note ? `<small class="why">${esc(k.note)}</small>` : '') + whyOf(m); }
   if (k && k.state === 'pick') { const l = picking.get(m.id); return box('<span class="tag y">어느 업무인지 골라 주세요</span>', b('pick', picking.has(m.id) ? '접기' : '업무 고르기'), b('make', '새 업무로 등록'), b('chat', '업무 아님'), del)
@@ -110,9 +110,9 @@ function tools(m) {
   if (k && k.state === 'done') return box('<span class="tag g">반영함</span>', del);
   if (k || m.at < marksFrom) return box('', b('make', '업무로 만들기'), del);
   if (!m.mine && Date.now() - m.at < FRESH) return box('<span class="tag">확인 중</span>');
-  return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'Qwen으로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + whyOf(m);
+  return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'AI로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + whyOf(m);
 }
-const FRESH = 30e3;   // 쓴 사람의 화면이 Qwen 에게 읽히는 동안
+const FRESH = 30e3;   // 쓴 사람의 화면이 AI 에게 읽히는 동안
 const redraw = () => drawMsgs(true);
 async function loadLeft() { const id = room, r = await api('?left=1&room=' + id); r.jobs.forEach(putJob); if (room === id && only) { only = { list: r.msgs, more: false }; redraw(); } }
 const link = (t) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);

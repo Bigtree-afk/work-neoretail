@@ -7,7 +7,7 @@
  *   GET  /api/talk?storeId=&name=  그 매장의 업무    ·  ?recent=1 최근 업무  ·  ?job=<id> 업무 하나
  *   POST /api/talk { op, rid, … }
  *     create 업무 등록 · act 업무에 이어 적기 · say 글 쓰기 · del 내 글 지우기 · read 읽음
- *     mark 글을 업무 아님·반영함으로 표시 · ai 글 하나를 Qwen 이 읽기 (등록은 화면이 매장을 맞춘 뒤 create 로 한다)
+ *     mark 글을 업무 아님·반영함으로 표시 · ai 글 하나를 AI 가 읽기 (등록은 화면이 매장을 맞춘 뒤 create 로 한다)
  *     report 진행·완료 보고를 업무에 적기 · undo 잘못 적은 보고 되돌리기
  *     sub/unsub 이 기기 알림 켜기·끄기 · mute 방 알림 끄기 · test 알림 시험 · pair 휴대폰 연결 번호 · confirm 설치 확인 링크 만들기
  *
@@ -163,10 +163,10 @@ const mailOf = (me, name) => me.people.filter((u) => u.name && u.name === name).
 const LINKED = ['job', 'step', 'end'];
 const OPS = {
   async create(ctx, me, p, db) {
-    // 대화방 글에서 만든 업무면 그 글을 "등록됨"으로 바꾼다. Qwen 은 누가 먼저 등록한 글을 또 등록하지 않는다
+    // 대화방 글에서 만든 업무면 그 글을 "등록됨"으로 바꾼다. AI 는 누가 먼저 등록한 글을 또 등록하지 않는다
     const src = p.msgId ? await textMsg(db, p.msgId) : null;
     if (p.ai && !src) throw new RegError('bad_request', '글을 찾지 못했어요');
-    // Qwen 등록은 글을 쓴 사람이 한 것으로 적는다 (다른 사람이 "Qwen으로 등록"을 눌러도)
+    // AI 등록은 글을 쓴 사람이 한 것으로 적는다 (다른 사람이 "AI로 등록"을 눌러도)
     const by = p.ai ? { email: src.email, name: src.author } : me, now = Date.now(), jobs = buildJobs(p, by.name, now);
     if (p.ai && src.state === 'job' && src.jobId !== jobs[0].id) throw new RegError('already', '이미 등록된 글이에요', 409);
     const ids = JSON.stringify(jobs.map((j) => j.id)), n = jobs.length;
@@ -184,7 +184,7 @@ const OPS = {
     if (!saved.length) throw new RegError('deleted', '이미 삭제된 업무예요', 410);
     if (fresh) {
       const j = saved[0], room = roomFor(j);
-      ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (p.ai ? '확인 요청 · ' : '') + (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: (p.ai ? 'Qwen이 ' + by.name + ' 님 글을 읽고 등록했어요. 매장과 품목, 수량을 확인해 주세요. ' : me.name + ': ') + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
+      ctx.waitUntil(notify(ctx.env, me.mode, { room, from: me.email, title: (p.ai ? '확인 요청 · ' : '') + (j.asUrgency === 'now' ? '장사 멈춤 · ' : '') + j.storeName + ' · ' + ROOMS[room], body: (p.ai ? 'AI가 ' + by.name + ' 님 글을 읽고 등록했어요. 매장과 품목, 수량을 확인해 주세요. ' : me.name + ': ') + jobs.map((x) => x.thread[0].text).join(', '), tag: 'job-' + j.id, url: roomUrl(room, j.id), must: mailOf(me, whoOf(j)) }));
     }
     return json({ ok: true, jobs: saved, dup: !fresh });
   },
@@ -224,14 +224,14 @@ const OPS = {
     return json({ ok: true });
   },
 
-  /** 글 하나를 Qwen 이 읽는다. 업무가 아니면 여기서 표시하고, 업무면 읽은 칸을 돌려준다 */
+  /** 글 하나를 AI 가 읽는다. 업무가 아니면 여기서 표시하고, 업무면 읽은 칸을 돌려준다 */
   async ai(ctx, me, p, db) {
     const m = await textMsg(db, p.id); if (!m) throw new RegError('deleted', '이미 지운 글이에요', 410);
     if (LINKED.includes(m.state)) throw new RegError('already', '이미 업무로 등록된 글이에요', 409);
     const r = await runQwen(ctx.env, { feature: 'talk-read', maxTokens: 200, temperature: 0, timeoutMs: 25000, messages: [{ role: 'system', content: aiPrompt(me.staff) }, { role: 'user', content: '[' + ROOMS[m.room] + ' 방] ' + forAi(m.text) }] });
     if (!r.ok) return json({ ok: false, reason: r.reason, message: r.message });
-    const a = readAi(r.text, me.staff, m.text); if (!a) return json({ ok: false, reason: 'unclear', message: 'Qwen이 이 글을 분류하지 못했어요' });
-    if (a.t !== 'work') await db.batch(markStmts(db, m, a.t === 'change' ? { state: 'change', note: a.store, by: 'Qwen' } : a.t === 'step' || a.t === 'done' ? { state: 'pick', note: JSON.stringify(a), by: 'Qwen' } : { state: 'chat', by: 'Qwen' }));
+    const a = readAi(r.text, me.staff, m.text); if (!a) return json({ ok: false, reason: 'unclear', message: 'AI가 이 글을 분류하지 못했어요' });
+    if (a.t !== 'work') await db.batch(markStmts(db, m, a.t === 'change' ? { state: 'change', note: a.store, by: 'AI' } : a.t === 'step' || a.t === 'done' ? { state: 'pick', note: JSON.stringify(a), by: 'AI' } : { state: 'chat', by: 'AI' }));
     return json({ ok: true, read: a, text: m.text });
   },
 
