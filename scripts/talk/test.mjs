@@ -257,7 +257,7 @@ await t('장비 출고: 택배와 직배를 나누고, 직배 일정은 배정�
 const NEW = (kind, sub, o) => ({ op: 'create', rid: rid(), kind, sub, store: S, text: '', ...o });
 await t('두 단계 분류: 정한 업무와 세부가 모두 있고, work 화면이 아는 구분으로 저장됨', async () => {
   assert.deepEqual(Object.values(C.BIG).map((b) => [b.name, ...Object.values(b.subs).map((x) => x[0])]), [['설치', '신규 상담·계약', '신규 오픈', '포스·프로그램 교체', 'VAN 교체'], ['장비 판매', '추가 구매', '고장과 상관없는 교체 구매'], ['AS'], ['소모품', '포스용지', '단말기용지', '라벨·프라이스텍'],
-    ['VAN·가맹', '신규 가맹', '재신고·정보 변경', '이동단말기 개통·해지', '간편결제 신청'], ['종료', '폐업', '계약 해지', '장비 철수'], ['재고조사'], ['매장 지원', '사용 교육', '매출 자료 요청'], ['견적·제안', '견적', '제안']]);
+    ['VAN·가맹', '신규 가맹', '재신고·정보 변경', '이동단말기 개통·해지', '간편결제 신청'], ['종료(폐업·이탈)', '폐업', '계약 해지', '장비 철수'], ['재고조사'], ['매장 지원', '사용 교육', '매출 자료 요청'], ['견적·제안', '견적', '제안']]);
   const env = mk(), core = M(() => [], {}), want = { install: ['new', 'install'], sale: ['supplies', 'sale'], van: ['van', 'van'], close: ['churn', 'close'], support: [null, 'support'] };
   for (const [k, [cat, room]] of Object.entries(want)) for (const sub of Object.keys(C.BIG[k].subs)) {
     const j = (await send(env, NEW(k, sub, { equip: [{ name: '포스', qty: 1 }] }))).jobs[0]; assert.equal(C.kindOf(j), k); assert.equal(C.roomOf(j), room); assert.equal(C.subName(j), C.BIG[k].subs[sub][0]); if (cat) assert.equal(core.classifyJobCategory(j), cat, k + sub);

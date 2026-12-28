@@ -17,7 +17,7 @@ export const BIG = {
   as: { name: 'AS', subs: {} },
   supplies: { name: '소모품', subs: { pos: ['포스용지'], card: ['단말기용지'], label: ['라벨·프라이스텍'] } },
   van: { name: 'VAN·가맹', lc: 'van_doc', category: 'van', subs: { join: ['신규 가맹', 'VAN/신규등록'], change: ['재신고·정보 변경', 'VAN/변경'], mobile: ['이동단말기 개통·해지', 'VAN/이동단말기'], pay: ['간편결제 신청', 'VAN/간편결제'] } },
-  close: { name: '종료', lc: 'churn', category: 'churn', subs: { shut: ['폐업', '폐업'], cancel: ['계약 해지', '해지'], remove: ['장비 철수', '이탈/장비철수'] } },
+  close: { name: '종료(폐업·이탈)', lc: 'churn', category: 'churn', subs: { shut: ['폐업', '폐업'], cancel: ['계약 해지', '해지'], remove: ['장비 철수', '이탈/장비철수'] } },
   stock: { name: '재고조사', lc: '', category: 'stocktake', subs: {} },
   support: { name: '매장 지원', lc: '', category: 'support', subs: { teach: ['사용 교육', '매장지원/교육'], report: ['매출 자료 요청', '매장지원/매출자료'] } },
   quote: { name: '견적·제안', lc: '', category: 'quote', subs: { quote: ['견적', '견적제안/견적'], offer: ['제안', '견적제안/제안'] } },
