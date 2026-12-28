@@ -22,6 +22,7 @@ export async function ensureQuotes(db) {
        created_at INTEGER NOT NULL, created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS quotes_job ON quotes (job)`,
     `CREATE TABLE IF NOT EXISTS quote_words (w TEXT NOT NULL, ref TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1, at INTEGER NOT NULL, PRIMARY KEY (w, ref))`,
+    `CREATE TABLE IF NOT EXISTS quote_presets (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, data TEXT NOT NULL, by_email TEXT NOT NULL, at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS quote_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
   ].map((s) => db.prepare(s)));
   ready.add(db);
