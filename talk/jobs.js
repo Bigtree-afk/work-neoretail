@@ -3,7 +3,7 @@
  */
 import {
   AS_HOW, AS_OUT, BIG, COND, COST, GRADES, ITEMS, ITEM_BY, QUOTE_OUT, SEND, SHIP_HOW, STAGES, TODO, URGENCY, canAssign, canShip, costOf, equipText, hasRequest, isDirect, isDone, jobSort,
-  kindOf, kstDay, lineText, looksSecret, missingOf, needsCheck, needsDeposit, normThread, planText, quoteOver, quoteText, rootDone, rootsOf, stageNo, stageOf, titleOf, todoOf, validFrom, whoOf,
+  kindOf, kstDay, lineText, looksSecret, missingOf, nearStores, needsCheck, needsDeposit, normThread, planText, quoteOver, quoteText, rootDone, rootsOf, stageNo, stageOf, titleOf, todoOf, validFrom, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, showDlg, store, thumbs } from './base.js';
 
@@ -135,7 +135,7 @@ export function drawNew() {
       : F.unknown ? `<div class="warn">매장은 나중에 확인해도 돼요. 들은 이름과 전화번호를 적어 주세요.</div>
         <div class="two" style="margin-top:8px"><input type="text" data-f="name" maxlength="100" placeholder="들은 매장 이름" aria-label="들은 매장 이름" value="${esc(F.name)}"><input type="tel" data-f="phone" maxlength="30" placeholder="전화번호" aria-label="전화번호" value="${esc(F.phone)}"></div>
         <button type="button" class="link" data-do="known">매장 찾아서 고르기</button>`
-      : `${check && F.name ? `<div class="warn" style="margin:0 0 8px">글에 적힌 이름: ${esc(F.name)}</div>` : ''}<div data-picker="new"></div>${check ? '' : '<button type="button" class="link" data-do="unknown">매장을 모르겠어요</button>'}`}
+      : `${check && F.name ? `<div class="warn" style="margin:0 0 8px">글에 적힌 이름: ${esc(F.name)}</div>${nearBox()}` : ''}<div data-picker="new"></div>${check ? '' : '<button type="button" class="link" data-do="unknown">매장을 모르겠어요</button>'}`}
     </div>` : F.kind ? '' : '<p class="none">업무를 고르고, 매장을 고르고, 적으면 대화방에 올라가고 work에 업무로 등록돼요.</p>'}
     ${!check && F.store && jobsOf ? jobsOf.err ? `<div class="err">${esc(jobsOf.err)}</div>` : !jobsOf.jobs ? '<div class="none">이 매장의 업무를 찾는 중이에요</div>'
       : jobsOf.jobs.length ? `<div class="f"><span class="lb">이 매장의 업무</span>${jobTabs(jobsOf.jobs, 'new')}</div>` : '' : ''}
@@ -145,6 +145,7 @@ export function drawNew() {
   const p = el.querySelector('[data-picker]');
   if (p) picker(p, '상호, 주소, 대표자, 사업자번호', (s) => { F.store = s; formErr = ''; if (!check) loadJobsOf(s); drawNew(); });
 }
+const nearBox = () => { const l = nearStores(S.stores || [], F.name); return l.length ? `<div class="pk" style="margin:0 0 8px"><small>이 매장인가요? 없으면 아래에서 찾아 주세요.</small>${l.map((s) => `<button type="button" class="mini" data-do="near" data-id="${esc(s.id)}">${esc([s.name, s.address].filter(Boolean).join(' · '))}</button>`).join('')}</div>` : ''; };
 const savedBox = () => `<div class="saved" role="status">${esc(saved.jobs[0].storeName)} ${esc(saved.jobs.map(titleOf).join(', '))} 등록했어요.${saved.old ? '<div class="warn">처음 눌렀을 때의 내용으로 이미 저장돼 있었어요. 그 뒤에 고친 내용은 이어서 적어 주세요.</div>' : ''}<div class="acts"><button type="button" class="mini" data-open="${esc(saved.jobs[0].id)}">업무 열기</button><button type="button" class="mini" data-do="copy">LINE에 붙일 글 복사</button></div></div>`;
 export const jobsAt = (s) => api('?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name)).then((r) => { r.jobs.forEach((j) => cache.set(j.id, j)); return r.jobs; });
 
@@ -357,6 +358,7 @@ document.addEventListener('click', (e) => {
   else if (go === 'unstore') { F.store = null; jobsOf = null; drawNew(); $('paneNew').querySelector('[data-picker] input').focus(); }
   else if (go === 'jobtab') { doneTab[at] = !!v; if (open && open.at === at) open = null; (at === 'new' ? drawNew : drawFind)(); }
   else if (go === 'unknown') { F.unknown = true; drawNew(); } else if (go === 'known') { F.unknown = false; drawNew(); }
+  else if (go === 'near') { F.store = (S.stores || []).find((s) => String(s.id) === b.dataset.id) || null; formErr = ''; drawNew(); }
   else if (go === 'unfind') { find = { store: null, jobs: null, err: '' }; doneTab.find = false; drawFind(); loadFind(); $('paneFind').querySelector('input').focus(); }
   else if (go === 'additem') { if (F.items.length < 10) F.items.push({ type: ITEMS[0].type, qty: '', etcName: '' }); drawNew(); }
   else if (go === 'delitem') { F.items.splice(i, 1); drawNew(); }

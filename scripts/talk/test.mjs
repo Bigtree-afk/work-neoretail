@@ -362,6 +362,16 @@ await t('글에 적힌 매장 이름은 하나로 뚜렷할 때만 고름', asyn
   const l = ['노을마트', '노을마트 별빛점', '(주)푸른들', '별마루', '별마루'].map((name, i) => ({ id: 'S' + i, name, aliases: i === 2 ? ['들마트'] : [] })), f = (q) => (C.sureStore(l, q) || {}).id;
   assert.deepEqual(['노을 마트', '별빛점', '푸른들', '들마트', '별마루', '노을', '없는집', ''].map(f), ['S0', 'S1', 'S2', 'S2', undefined, undefined, undefined, undefined]);
 });
+await t('지역이나 지점을 붙여 쓴 이름도 찾고, 닫은 매장은 빼고, 헷갈리면 비슷한 매장만 보여 줌', () => {
+  const l = [['별빛국수(노을지점)(서울 노을동)', '서울시 하늘구'], ['별빛국수 2호점(인천 들동)', '인천시 바다구'], ['X별빛국수 2호점(인천 들동)', '인천시 바다구'], ['사용안함) 푸른들마트(서울 숲동)', '서울시 나무구'], ['푸른들마트(서울 숲동)', '서울시 나무구'], ['한솔식자재마트샘골점(원주 샘골읍)', '원주시 샘골읍'], ['한솔마트(동해 바람동)', '동해시'], ['X하늘마켓 물빛점(서울 물빛동)', '서울시 하늘구'], ['달맞이분식 물빛점(서울 물빛동)', '서울시 하늘구']].map(([name, address], i) => ({ id: 'S' + i, name, address })), f = (q) => (C.sureStore(l, q) || {}).id;
+  assert.deepEqual(['별빛국수 노을점', '별빛국수2호점', '푸른들마트', '별빛국수', '샘골 한솔마트', '물빛점', '서울 별빛국수 노을점'].map(f), ['S0', 'S1', 'S4', undefined, undefined, undefined, 'S0']);
+  const near = C.nearStores(l, '샘골 한솔마트').map((s) => s.id); assert.ok(near.includes('S5') && near.includes('S6')); assert.ok(!C.nearStores(l, '푸른들마트').some((s) => s.id === 'S3')); assert.deepEqual(C.nearStores(l, '없는집'), []);
+});
+await t('AI: 매장이 여러 곳인 글은 매장마다 업무 하나씩, 두 번 눌러도 그대로', async () => {
+  const { env } = AI({ t: 'work', big: 'close', sub: 'remove', store: ['노을점', '들판점', '샘골점'], todo: ['pickup'] }), m = await send(env, say({ text: '노을점 들판점 샘골점 철수 요청' })), r = await send(env, { op: 'ai', id: m.id }); assert.equal(r.read.store, '노을점'); assert.deepEqual(r.read.stores, ['노을점', '들판점', '샘골점']);
+  const b = { op: 'create', ai: true, msgId: m.id, rid: 'aimsg000000000009', kind: 'close', sub: r.read.sub, store: { name: '노을점' }, stores: [{ name: '노을점' }, S, { name: '샘골점' }], text: r.text, todo: r.read.todo }, a = await send(env, b); await send(env, b);
+  assert.equal(count(env), 3); assert.deepEqual(a.jobs.map((j) => [j.storeName, j.storeId]), [['노을점', ''], [S.name, S.id], ['샘골점', '']]); assert.equal(new Set(a.jobs.map((j) => j.thread[0].threadId)).size, 3);
+});
 await t('사진: JPEG 만, DB 에는 이름만, 남의 주소는 넣을 수 없음', async () => {
   const env = mk(), up = async (b, email = 'a@example.com', e = env) => { const r = await photoPost({ env: e, data: email ? { nsUser: { email } } : {}, request: new Request('https://t.invalid/', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b }) }); return { s: r.status, ...(await r.json()) }; };
   const k = (await up(JPG)).key; assert.ok(C.isPhotoKey(k)); assert.ok(env.ATTACHMENTS.m.has(k)); assert.equal((await up(new Uint8Array([60, 115]))).error, 'not_photo'); assert.equal((await up(JPG, null)).s, 401); assert.equal((await up(JPG, 'a@example.com', { ...env, TALK: 'off' })).s, 403);

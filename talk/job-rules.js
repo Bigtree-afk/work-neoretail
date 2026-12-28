@@ -295,6 +295,8 @@ export function buildJobs(p, who, now) {
   if (known && !storeName) fail('need_store', '매장을 다시 골라 주세요');
   if (!ai && !known && !storeName && !contactPhone) fail('need_store', '매장을 고르거나, 들은 이름이나 전화번호를 적어 주세요');
   if (!storeName) storeName = '매장 확인 필요';
+  // AI 가 읽은 글에 매장이 여러 곳이면 매장마다 업무를 하나씩 만든다
+  if (ai && Array.isArray(p.stores) && p.stores.length > 1) return p.stores.slice(0, 5).flatMap((s) => buildJobs({ ...p, store: s, stores: null }, who, now)).map((j, i) => ({ ...j, id: jobIdOf(p.rid, i), thread: j.thread.map((e) => ({ ...e, threadId: threadIdOf(p.rid, i) })) }));
   const ts = kstStamp(now), photos = photosOf(p, who, now);
   const base = (i) => ({
     id: jobIdOf(p.rid, i), storeName, store: storeName, storeId, unregistered: !known,
@@ -379,13 +381,14 @@ t: work=새로 해야 할 일이나 부탁
 change=이미 접수한 일의 수량·장비·일정을 바꾸거나 취소해 달라는 글
 step=하고 있는 일의 진행 보고. 아직 끝나지 않음 (입금 확인함, 택배 보냄, 부품 주문함, 내일 다시 방문하기로 함)
 done=일을 끝냈다는 보고 (처리 완료, 교체했음, 해결됨, 설치 마침, 정상 작동 확인)
-chat=인사·대답·질문·잡담
+chat=인사·대답·질문·잡담, 매장과 상관없는 사내 업무 보고(실적 자료 업로드, 서류 정리)
 이미 한 일을 적은 글은 work가 아니라 step이나 done이다. 끝내지 못했거나 더 할 일이 남았으면 step이다.
+장비나 용지를 보냈다·출고했다는 글은 done이 아니라 step이다.
 big와 sub:
 ${Object.entries(BIG).map(([k, b]) => k + '(' + b.name + ')' + (Object.keys(b.subs).length ? ': ' + NAMES(b.subs) : '')).join('\n')}
-고장·오류·안 됨은 as. 용지·라벨 요청은 supplies. 고장과 상관없이 장비를 사거나 보내면 sale. 설치 작업은 install.
+고장·오류·안 됨은 as. 이미 쓰는 포스의 설정이나 프로그램 추가도 as. 용지·라벨 요청은 supplies. 고장과 상관없이 장비를 사거나 보내면 sale. 새로 여는 매장이나 새 장비 설치는 install.
 견적서나 제안서를 달라는 글, 가격을 뽑아 달라는 글은 사려는 글이어도 quote.
-store: 글에 적힌 매장 이름 그대로. 없으면 ""
+store: 글에 적힌 매장 이름 그대로. 앞에 적힌 지역과 뒤의 지점 이름도 함께(예: "부평 가나마트", "가나마트 일동점"). 택배사(CJ, 한진, 로젠), 카드사, 직원이나 받는 사람 이름은 매장이 아니다. 매장이 여러 곳이면 ["가나점","다라점"]처럼 모두. 없으면 ""
 items: supplies일 때만. pos=포스용지(3인치 영수증), card=단말기용지(2인치), price=가격라벨, tag=프라이스텍, scale=저울라벨, etc=그 밖
 equip: 글에 적힌 장비 이름들. todo: ${NAMES(TODO)}. 글에 분명히 적힌 것만. 직배는 ship과 visit
 act: step일 때만. deposit=입금을 확인함, ship=장비를 보냄, sent=견적서나 제안서를 보냄, more=더 할 일이 남음, assign=담당을 정함, 그 밖은 ""
@@ -394,8 +397,14 @@ by: 보낸 방법. parcel=택배, direct=직배·직접 가져감, 그 밖은 ""
 cost: support=무상·지원·서비스로 드림, prepaid=선불, postpaid=후불. 안 적혔으면 ""
 urgent: as일 때 now=장사를 못 함, today=오늘 안에, 그 밖은 ""
 staff: 글에서 일을 맡긴 직원. ${(staff || []).join(', ')} 중에서만. 없으면 ""
-예: {"t":"work","big":"supplies","sub":"pos","store":"가나마트","items":["pos"],"equip":[],"todo":["ship"],"cost":"prepaid","urgent":"","staff":""}
-예: {"t":"done","big":"as","store":"다라식당","act":"","end":"free","by":"","staff":""}`;
+답은 한 줄로 쓰고, 빈 칸은 뺀다. 예:
+가나마트 포스용지 선불로 보내주세요 → {"t":"work","big":"supplies","sub":"pos","store":"가나마트","items":["pos"],"todo":["ship"],"cost":"prepaid"}
+다라식당 프린터 교체함 무상 → {"t":"done","big":"as","store":"다라식당","end":"free"}
+마바식자재 용지 2박스 택배 발송 완료 → {"t":"step","big":"supplies","store":"마바식자재","act":"ship","by":"parcel"}
+사아상회 단말기 구매 문의, 가맹신청은 했고 다시 연락 주기로 함 → {"t":"work","big":"sale","sub":"add","store":"사아상회","equip":["단말기"]}
+자차상회 이동단말기 개통신청 완료 → {"t":"step","big":"van","store":"자차상회"}
+카타정육 철수 끝남, 사용료 해지해 주세요 → {"t":"work","big":"close","sub":"cancel","store":"카타정육"}
+파하홈 배달 프로그램 설치 요청 → {"t":"work","big":"as","store":"파하홈"}`;
 }
 const AI_ITEM = { pos: '소모품/POS용지', card: '소모품/단말용지', price: '소모품/가격라벨', tag: '소모품/프라이스텍', scale: '소모품/저울라벨', etc: '소모품/기타' };
 /** AI 의 답에서 아는 값만 남긴다. 읽을 수 없으면 null */
@@ -405,7 +414,7 @@ export function readAi(answer, staff, text = '') {
   let a; try { a = JSON.parse(String(answer).slice(String(answer).indexOf('{'), String(answer).lastIndexOf('}') + 1)); } catch (_) { return null; }
   if (!a || !['work', 'change', 'step', 'done', 'chat'].includes(a.t)) return null;
   const list = (l, n) => [...new Set((Array.isArray(l) ? l : []).map((x) => str(typeof x === 'string' ? x : '', 60)).filter(Boolean))].slice(0, n);
-  const store = str(typeof a.store === 'string' ? a.store : '', 60).replace(/^\(.*\)$/, '');
+  const stores = list(Array.isArray(a.store) ? a.store : [a.store], 5).map((x) => x.replace(/^\(.*\)$/, '')).filter(Boolean), store = stores[0] || '';
   if (a.t === 'step' || a.t === 'done') {
     const one = (v, l) => (l.includes(v) ? v : ''), end = [['free', /무상/], ['paid', /유상/]].filter(([, r]) => r.test(text)).map(([k]) => k);
     return { t: a.t, store, kind: Object.hasOwn(BIG, String(a.big)) ? a.big : '', act: a.t === 'step' ? one(a.act, ['deposit', 'ship', 'sent', 'more', 'assign']) : '',
@@ -416,7 +425,7 @@ export function readAi(answer, staff, text = '') {
   let items = list(a.items, 5).map((x) => Object.hasOwn(AI_ITEM, x) && AI_ITEM[x]).filter(Boolean);
   if (a.big === 'supplies' && !items.length) items = [AI_ITEM[{ pos: 'pos', card: 'card', label: 'price' }[a.sub] || 'etc']];
   return {
-    t: 'work', kind: a.big, sub: Object.hasOwn(BIG[a.big].subs, String(a.sub)) ? a.sub : '', store, items: a.big === 'supplies' ? items : [], equip: list(a.equip, 8),
+    t: 'work', kind: a.big, sub: Object.hasOwn(BIG[a.big].subs, String(a.sub)) ? a.sub : '', store, ...(stores.length > 1 ? { stores } : {}), items: a.big === 'supplies' ? items : [], equip: list(a.equip, 8),
     todo: cleanTodo(a.todo), cost: Object.hasOwn(COST, String(a.cost)) ? a.cost : said.length === 1 ? said[0] : '', urgency: a.big === 'as' && (a.urgent === 'now' || a.urgent === 'today') ? a.urgent : '',
     assignee: (staff || []).includes(a.staff) ? a.staff : '',
   };
@@ -436,27 +445,45 @@ export function reportSteps(job, a, text, now) {
   const m = { deposit: { action: 'deposit' }, more: { action: 'more', text }, assign: { action: 'assign', assignee: a.assignee }, ship: { action: 'ship', sendBy: by, date, text } }[a.act];
   return m ? [m, note] : [note];
 }
-/** 문을 닫았거나 안 쓰는 매장 (이름 앞에 X, (x), (폐업) 을 붙여 둔다) */
-export const closedStore = (s) => /^\s*(x(?![a-z])|\(\s*(x|폐업)\s*\))/i.test(s.name || s.storeName || '');
+const CLOSED = /^\s*(x(?![a-z])|\(\s*(x|폐업)\s*\)|\(?\s*(사용\s*안함|문\s*닫음|폐업)\s*\))\s*/i;
+const openName = (s) => String(s.name || s.storeName || '').replace(CLOSED, '');
+/** 문을 닫았거나 안 쓰는 매장 (이름 앞에 X, (x), (폐업), 사용안함), 문닫음) 을 붙여 둔다) */
+export const closedStore = (s) => CLOSED.test(s.name || s.storeName || '');
 /** "안산 동화유통", "신촌마마오리" 처럼 지역을 앞에 붙인 이름: 지역은 이름이나 주소에 있고, 나머지는 괄호를 뺀 상호와 똑같아야 한다 */
 function areaStore(stores, said, names) {
   const ts = String(said).split(/[\s/,()]+/).map(normalizeSearch).filter(Boolean), flat = normalizeSearch(said), cut = [], hit = new Set();
   for (let i = 1; i < ts.length; i++) cut.push([ts.slice(0, i), ts.slice(i).join('')]);
   for (let i = 2; i <= 4; i++) cut.push([[flat.slice(0, i)], flat.slice(i)]);
-  const live = stores.filter((s) => !closedStore(s)).map((s) => ({ s, core: names(s).map((n) => normalizeSearch(String(n).replace(/\([^)]*\)/g, ' '))), all: normalizeSearch(names(s).join(' ')) + ' ' + normalizeSearch(s.address || s.addr) }));
+  const live = stores.filter((s) => !closedStore(s)).map((s) => ({ s, core: names(s).flatMap((n) => [normalizeSearch(String(n).replace(/\([^)]*\)/g, ' ')), foldName(n)]), all: normalizeSearch(names(s).join(' ')) + ' ' + normalizeSearch(s.address || s.addr) }));
   for (const [area, rest] of cut) if (rest.length >= 2 && area.every((a) => a.length >= 2)) for (const x of live) if (x.core.includes(rest) && area.every((a) => x.all.includes(a))) hit.add(x.s);
   return [...hit];
 }
+const namesOf = (s) => [s.name || s.storeName, ...(Array.isArray(s.aliases) ? s.aliases : [])].filter(Boolean);
+/** 이름 뒤에 붙인 "(서울 이태원동)" 을 빼고, "이태원지점" 과 "이태원점" 을 같게 본다 */
+const foldName = (n) => normalizeSearch(String(n).replace(/\((?:[가-힣]+시?[ -])?[가-힣0-9]+(?:동|면|읍|리|가|구)\)\s*$/, '')).replace(/지점$/, '점');
 /** 글에 적힌 이름으로 매장 하나를 고른다. 조금이라도 헷갈리면 고르지 않고 사람에게 맡긴다 */
 export function sureStore(stores, said) {
   const key = storeKey(said), q = normalizeSearch(said); if (!key || q.length < 2) return null;
-  const names = (s) => [s.name || s.storeName, ...(Array.isArray(s.aliases) ? s.aliases : [])].filter(Boolean);
-  const one = (l) => (l.length === 1 ? l[0] : null), exact = stores.filter((s) => names(s).some((n) => storeKey(n) === key));
+  const one = (l) => (l.length === 1 ? l[0] : null), exact = stores.filter((s) => namesOf(s).some((n) => storeKey(n) === key));
   if (exact.length) return one(exact);
-  const near = stores.filter((s) => names(s).some((n) => normalizeSearch(n) === q));
+  const live = stores.filter((s) => !closedStore(s)), near = stores.filter((s) => namesOf(s).some((n) => normalizeSearch(n) === q));
   if (near.length) return one(near.filter((s) => !closedStore(s)));
-  const area = areaStore(stores, said, names); if (area.length) return one(area);
-  return q.length < 3 ? null : one(stores.filter((s) => names(s).some((n) => normalizeSearch(n).includes(q))));
+  const f = foldName(said), same = f.length < 3 ? [] : live.filter((s) => namesOf(s).some((n) => foldName(n) === f)); if (same.length) return one(same);
+  const area = areaStore(stores, said, namesOf); if (area.length) return one(area);
+  if (q.length < 3) return null;
+  // "다산점" 처럼 지점 이름만 적힌 글: 닫은 매장도 이름이 다르면 헷갈리는 것으로 보고 고르지 않는다
+  const hit = stores.filter((s) => namesOf(s).some((n) => normalizeSearch(n).includes(q))), open = one(hit.filter((s) => !closedStore(s)));
+  return open && hit.every((s) => s === open || foldName(openName(s)) === foldName(open.name || open.storeName)) ? open : null;
+}
+const pairs = (t) => new Set([...t].slice(1).map((c, i) => t[i] + c));
+/** 하나로 고르지 못했을 때 사람에게 보여 줄 비슷한 매장들. 저절로 고르는 데는 쓰지 않는다 */
+export function nearStores(stores, said, max = 3) {
+  const q = pairs(normalizeSearch(said)); if (!q.size) return [];
+  return stores.filter((s) => !closedStore(s)).map((s) => {
+    const nm = pairs(foldName(s.name || s.storeName)), all = new Set([...nm, ...pairs(normalizeSearch(namesOf(s).join(' '))), ...pairs(normalizeSearch(s.address || s.addr))]);
+    let a = 0, b = 0; for (const x of q) { if (all.has(x)) a++; if (nm.has(x)) b++; }
+    return { s, hit: a / q.size, n: a / q.size + b / Math.max(4, nm.size) / 2 };
+  }).filter((x) => x.hit >= 0.6).sort((x, y) => y.n - x.n).slice(0, max).map((x) => x.s);
 }
 
 // ── 이어 처리 ─────────────────────────────────────────────────────────

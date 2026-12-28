@@ -20,12 +20,13 @@ export async function readMsg(m, draw) {
     const r = await post({ op: 'ai', id });
     if (!r.ok) why.set(id, r.message);
     else if (r.read.t === 'work') {
-      const a = r.read, st = a.store ? sureStore(await storesReady(), a.store) : null;
+      const a = r.read, stores = a.store ? await storesReady() : [];
+      const asStore = (said) => { const st = said ? sureStore(stores, said) : null; return st ? { id: st.id, name: st.name, address: st.address, bizNo: st.bizNo } : { name: said }; };
       const equip = a.equip.map((name) => { const l = findProducts(name, 2); return l.length === 1 ? eqOf(l[0]) : { name }; });
       const target = a.kind === 'as' && !a.todo.includes('ship');   // 고장 난 장비는 보낼 장비가 아니라 A/S 대상이다
       const c = await post({
         op: 'create', ai: true, msgId: id, rid: 'aimsg' + String(id).padStart(12, '0'), kind: a.kind, sub: a.sub, text: r.text, todo: a.todo, cost: a.cost, mode: a.cost,
-        store: st ? { id: st.id, name: st.name, address: st.address, bizNo: st.bizNo } : { name: a.store }, contactPhone: phoneIn(r.text), urgency: a.urgency, assignee: a.assignee,
+        store: asStore(a.store), contactPhone: phoneIn(r.text), urgency: a.urgency, assignee: a.assignee, ...(a.stores ? { stores: a.stores.map(asStore) } : {}),
         items: a.items.map((type) => ({ type, qty: '' })), equip: target ? [] : equip, asEquip: target && equip[0] ? equip[0].name : '', photos: m.photos || [],
       });
       c.jobs.forEach(putJob);
