@@ -222,8 +222,8 @@ await t('부분별 소계: 매달 내는 돈은 합계에 넣지 않고, 사진 
   for (const [s, i] of [['사무실 PC', 0], ['윈도우 라이선스', 0], ['포스', 1], ['포스 키보드', 1], ['영수증 프린터', 1], ['듀얼 모니터', 1], ['포스 윈도우 라이선스', 1], ['360도 스캐너', 1], ['라벨 프린터', 1], ['일체형 포스', 1], ['셀프 계산대', 1], ['포스용지', 2], ['프라이스텍', 2], ['저울', 3], ['저울 라벨지', 3], ['정육 저울', 3], ['포스 다이', 4], ['돈통 내피', 4], ['포스다이 차단줄', 4], ['포스 프로그램', 5], ['설치비', 5]]) assert.equal(C.partOf({ kind: s }), i, s);
   for (const [s, i] of [['지어낸 라벨 프린터 X1', 1], ['전자저울 CL-1', 3], ['무전동 계산대 2100', 4], ['셀프 계산대', 1], ['서버 PC', 0], ['바코드 라벨 4 x 2.3', 2], ['출장비', 5]]) assert.equal(C.partOf({ name: s }), i, s);
   const long = '하나시스\nCPU: 지어낸 것\n메모리: 4GB'; assert.equal(C.publicDoc(C.cleanQuote(Q({ items: [{ name: '포스', spec: long, qty: 1, price: 1 }] })), () => false).items[0].spec, long); assert.equal(C.cleanGuide([{ kind: '포스', name: 'x', spec: long }])[0].spec, long);
-  // 세트에 포함: 값 없이도 내보낼 수 있고, 0원이라고 적지 않는다. 값을 적으면 풀린다
-  const inc = C.cleanQuote(Q({ items: [items[0], { name: '포스 키보드', kind: '포스 키보드', qty: 2, price: null, inc: true }] })), w = C.publicDoc(inc, () => false); assert.equal(C.noPrice(inc.items[1]), false); assert.equal(w.items[1].inc, true); assert.equal(w.total, 1980000); assert.equal(C.cleanQuote({ items: [{ name: 'x', qty: 1, price: 5, inc: true }] }).items[0].inc, undefined);
+  // 세트에 포함: 값 없이도 내보낼 수 있고, 고객 견적서에는 나오지 않는다. 사진 순서도 보이는 줄과 같다. 값을 적으면 풀린다
+  const inc = C.cleanQuote(Q({ items: [items[0], { name: '포스 키보드', kind: '포스 키보드', qty: 2, price: null, inc: true }] })), w = C.publicDoc(inc, () => false); assert.equal(C.noPrice(inc.items[1]), false); assert.deepEqual(w.items.map((x) => x.name), [items[0].name]); assert.equal(C.ordered(inc).length, w.items.length); assert.ok(C.missing(C.cleanQuote(Q({ items: [{ name: '포스 키보드', kind: '포스 키보드', qty: 1, inc: true }] }))).includes('품목')); assert.equal(w.total, 1980000); assert.equal(C.cleanQuote({ items: [{ name: 'x', qty: 1, price: 5, inc: true }] }).items[0].inc, undefined);
 });
 await t('대략 가격: 관리자만 고치고, 모르는 칸은 버린다', async () => {
   const env = mk(), guide = [{ kind: '돈통', name: '지어낸 돈통', price: '80,000', at: '예시', cost: COST }, { kind: '', name: 'x' }, { kind: '저울' }];

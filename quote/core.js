@@ -11,7 +11,7 @@
  *     kind  = 구성표의 줄 이름이나 직원이 말한 말, used = 중고. 둘 다 직원 화면에서 고를 때 쓴다
  *     month = 매달 내는 돈(프로그램 사용료). 견적 합계에 넣지 않고 따로 적는다 (예전 견적서와 같은 방식)
  *     spec  = 규격. 포스와 PC는 예전 견적서처럼 사양을 여러 줄로 적는다
- *     inc   = 값이 다른 줄(포스 세트)에 들어 있는 장비. 0원이고 '세트에 포함'으로 보인다
+ *     inc   = 값이 다른 줄(포스 세트)에 들어 있는 장비. 0원이고 작성 화면에만 '세트에 포함'으로 보인다. 고객 견적서에는 나오지 않는다
  *     priceOk = 가격을 확인한 표시. 그 뒤에 품목, 수량, 가격이 바뀌면 다시 확인해야 한다
  *     photo = 사진을 쓸 상품의 id. 사진 파일 이름과 출처는 서버가 상품 목록에서 찾는다
  *
@@ -68,7 +68,8 @@ export const live = (q) => q.items.filter((x) => x.qty > 0);
 export const PARTS = SECTIONS.map((x) => (x.month ? x.name + ' (매달)' : x.name));
 export { partOf };
 /** 고객에게 보이는 차례대로 놓은 줄. 사진 번호도 이 차례를 따른다 */
-export const ordered = (q) => PARTS.flatMap((_, i) => live(q).filter((x) => partOf(x) === i));
+/** 고객 견적서에 나오는 줄과 순서. 세트에 든 장비(inc)는 값이 없어서 고객에게는 보이지 않는다 (작성 화면에만) */
+export const ordered = (q) => PARTS.flatMap((_, i) => live(q).filter((x) => !x.inc && partOf(x) === i));
 /** 프리셋이 까는 장비별 대략 가격. 진짜 값은 D1 quote_settings 에만 둔다 (저장소가 공개라서) */
 export const cleanGuide = (l) => (Array.isArray(l) ? l : []).slice(0, 120).map((g) => ({ kind: cut(g && g.kind, 60), name: cut(g && g.name, 120), spec: lines(g && g.spec, 800), model: cut(g && g.model, 60), price: g && num(g.price, 999999999) > 0 ? num(g.price, 999999999) : null, at: cut(g && g.at, 40) })).filter((g) => g.kind && (g.name || g.price != null));
 export const noPrice = (x) => !x.inc && (x.price == null || (!x.price && !x.free));
@@ -81,7 +82,7 @@ export function missing(q) {
   const m = [], on = live(q), blank = on.filter((x) => !x.name), free = on.filter((x) => x.name && noPrice(x));
   if (!q.to.name) m.push('받는 분');
   if (!q.from.name) m.push('견적 내는 회사');
-  if (!on.length) m.push('품목');
+  if (!on.some((x) => !x.inc)) m.push('품목');
   if (blank.length) m.push(`고르지 않은 장비(${label(blank)})`);
   if (free.length) m.push(`가격(${label(free)})`);
   if (q.valid < q.date) m.push('견적일보다 늦은 유효기간');
@@ -122,7 +123,7 @@ export function publicDoc(q, photoOk) {
   return {
     no: q.no, to: { name: q.to.name, person: q.to.person }, date: q.date, valid: q.valid, vat: q.vat,
     from: cleanFrom(q.from), staff: { name: q.staff.name, phone: q.staff.phone },
-    items: on.map((x) => ({ name: x.name + (x.used && !/중고/.test(x.name) ? ' (중고)' : ''), spec: x.spec, qty: x.qty, price: x.price, ...(x.inc ? { inc: true } : {}), photo: !!(x.photo && photoOk(x.photo)) })),
+    items: on.map((x) => ({ name: x.name + (x.used && !/중고/.test(x.name) ? ' (중고)' : ''), spec: x.spec, qty: x.qty, price: x.price, photo: !!(x.photo && photoOk(x.photo)) })),
     ...(parts.length > 1 || on.some((x) => x.month) ? { parts } : {}), ...totals(q), memo: q.memo,
   };
 }
