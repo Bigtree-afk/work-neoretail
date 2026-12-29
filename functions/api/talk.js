@@ -244,24 +244,37 @@ const OPS = {
     const cur = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(id).first(), job = cur && parse(cur.data); if (!job) throw new RegError('deleted', '삭제된 업무예요', 410);
     // 두 사람이 함께 눌러도 한 번만 적히게 먼저 자리를 잡는다. 적지 못하면 되돌린다
     if (!(await db.prepare(`UPDATE talk_marks SET state = 'step', job_id = ?2 WHERE msg_id = ?1 AND state = 'pick' RETURNING msg_id`).bind(m.id, id).first())) throw new RegError('already', '이미 업무에 적은 글이에요', 409);
-    let r = null, left = '';
-    try {
+    let r = null, left = ''; const also = [], lost = (Array.isArray(p.lost) ? p.lost : []).slice(0, 5).map((x) => String(x).slice(0, 60));
+    const write = async (job, id) => {
+      let r = null;
       const steps = reportSteps(job, a, m.text, Date.now()), open = openRoots(job), rootId = open.length > 1 ? open[open.length - 1].threadId : '';
       for (const [i, s] of steps.entries()) {
         const last = i === steps.length - 1;
         // 요청이 여러 개면 메모는 맨 나중 요청에 적고, 완료는 사람이 고르게 둔다
         try { r = await actOnJob(db, { ...s, ...(last && rootId ? { rootId } : {}), rid: 'airep' + crypto.randomUUID().replaceAll('-', '').slice(0, 24), jobId: id, ai: true, msgId: m.id, quiet: true, photos: parse(m.photos) || [] }, m.author, m.email); break; } catch (e) {
           if (last || !(e instanceof RegError) || ['deleted', 'busy', 'already_done', 'not_supported'].includes(e.code)) throw e;
-          if (a.t === 'done') left = e.message;
+          if (a.t === 'done') left = left || e.message;
         }
       }
-    } catch (e) { await db.prepare(`UPDATE talk_marks SET state = 'pick', job_id = '' WHERE msg_id = ?1 AND state = 'step'`).bind(m.id).run(); throw e; }
-    await db.batch(markStmts(db, m, { state: isDone(r.job) ? 'end' : 'step', jobId: id, note: left, by: me.name }));
-    return json({ ok: true, job: r.job, left });
+      return r;
+    };
+    try { r = await write(job, id); } catch (e) { await db.prepare(`UPDATE talk_marks SET state = 'pick', job_id = '' WHERE msg_id = ?1 AND state = 'step'`).bind(m.id).run(); throw e; }
+    // 매장이 여러 곳인 보고: 나머지 업무에도 적는다. 하나가 안 되어도 앞의 것은 그대로 두고 이름을 남긴다
+    for (const x of [...new Set((Array.isArray(p.also) ? p.also : []).map(String))].filter((y) => y !== id).slice(0, 4)) {
+      const c = await db.prepare(`SELECT data FROM jobs WHERE id = ?1`).bind(x).first(), o = c && parse(c.data); if (!o) { lost.push('삭제된 업무'); continue; }
+      try { also.push((await write(o, x)).job); } catch (e) { console.error('[talk] report', x, e && e.message); lost.push(o.storeName); }
+    }
+    if (lost.length) left = [left, lost.join(', ') + '에는 적지 못했어요'].filter(Boolean).join(' · ');
+    await db.batch(markStmts(db, m, { state: isDone(r.job) && also.every(isDone) ? 'end' : 'step', jobId: id, note: left, by: me.name }));
+    return json({ ok: true, job: r.job, also, left });
   },
   async undo(ctx, me, p, db) {
     const m = await textMsg(db, p.id); if (!m || !['step', 'end'].includes(m.state)) throw new RegError('deleted', '이미 취소한 글이에요', 410);
     const r = await actOnJob(db, { action: 'undo', rid: 'aiundo' + crypto.randomUUID().replaceAll('-', '').slice(0, 24), jobId: m.jobId, msgId: m.id, quiet: true }, me.name, me.email);
+    // 한 글이 여러 매장의 업무에 적혔으면 모두 되돌린다. 그 뒤에 다른 기록이 붙은 업무는 그대로 둔다
+    for (const x of (await db.prepare(`SELECT id FROM jobs WHERE id <> ?1 AND instr(data, ?2) > 0`).bind(m.jobId, `"msgId":${m.id}`).all()).results || []) {
+      try { await actOnJob(db, { action: 'undo', rid: 'aiundo' + crypto.randomUUID().replaceAll('-', '').slice(0, 24), jobId: x.id, msgId: m.id, quiet: true }, me.name, me.email); } catch (e) { if (!(e instanceof RegError)) throw e; }
+    }
     await db.batch([...markStmts(db, m, { state: '', jobId: m.jobId, by: me.name }), db.prepare(`DELETE FROM talk_marks WHERE msg_id = ?1`).bind(m.id)]);
     return json({ ok: true, job: r.job });
   },

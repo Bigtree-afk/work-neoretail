@@ -416,9 +416,11 @@ export function readAi(answer, staff, text = '') {
   if (!a || !['work', 'change', 'step', 'done', 'chat'].includes(a.t)) return null;
   const list = (l, n) => [...new Set((Array.isArray(l) ? l : []).map((x) => str(typeof x === 'string' ? x : '', 60)).filter(Boolean))].slice(0, n);
   const stores = list(Array.isArray(a.store) ? a.store : [a.store], 5).map((x) => x.replace(/^\(.*\)$/, '')).filter(Boolean), store = stores[0] || '';
+  // "우리카드 52,000원 승인 확인 바랍니다": 시험 결제를 그 자리에서 봐 달라는 말이라 업무로 등록하지 않는다
+  if (/승인\s*(내역\s*)?확인/.test(text) && /\d\s*원/.test(text)) return { t: 'chat', store };
   if (a.t === 'step' || a.t === 'done') {
     const one = (v, l) => (l.includes(v) ? v : ''), end = [['free', /무상/], ['paid', /유상/]].filter(([, r]) => r.test(text)).map(([k]) => k);
-    return { t: a.t, store, kind: Object.hasOwn(BIG, String(a.big)) ? a.big : '', act: a.t === 'step' ? one(a.act, ['deposit', 'ship', 'sent', 'more', 'assign']) : '',
+    return { t: a.t, store, ...(stores.length > 1 ? { stores } : {}), kind: Object.hasOwn(BIG, String(a.big)) ? a.big : '', act: a.t === 'step' ? one(a.act, ['deposit', 'ship', 'sent', 'more', 'assign']) : '',
       outcome: a.t === 'done' ? one(a.end, [...Object.keys(AS_OUT), ...Object.keys(QUOTE_OUT)]) || (end.length === 1 ? end[0] : '') : '', by: one(a.by, Object.keys(SEND)), assignee: (staff || []).includes(a.staff) ? a.staff : '' };
   }
   if (a.t !== 'work') return { t: a.t, store };

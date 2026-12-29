@@ -602,6 +602,15 @@ await t('LINE 글: 등록한 적 없는 일의 진행 글은 새로 등록하고
     if (state === 'job') { const j = JSON.parse(rowOf(env, m.mark.jobId).data); assert.deepEqual([C.kindOf(j), j.storeId, C.needsCheck(j)], [kind, store === S.name ? S.id : '', true]); }
   }
 });
+await t('LINE 글: 매장이 여러 곳인 완료 글은 매장마다 적고 함께 되돌리며, 승인 확인 부탁은 업무로 만들지 않는다', async () => {
+  const S2 = { id: 'S-two', name: '들판마트' }, both = JSON.stringify([S, S2].map((x) => ({ id: x.id, storeName: x.name })));
+  const { env } = AI({ t: 'done', big: 'as', store: [S.name, S2.name, '모르는마트'], end: 'free' }), now = Date.now(), put = env.STORES_KV.get; env.STORES_KV.get = async (k, o) => (k === 'stores' ? both : put.call(env.STORES_KV, k, o));
+  const a = (await send(env, AS())).jobs[0], b = (await send(env, { ...AS(), rid: 'twostorejob0001', store: S2 })).jobs[0], done = () => [a, b].map((j) => C.isDone(JSON.parse(rowOf(env, j.id).data)));
+  await feedLine(env, [{ id: 'x', ts: now, room: 'R', sender: '오솔길', text: S.name + '\n' + S2.name + '\n모르는마트\n처리 완료' }], { from: now - 1000 }, now);
+  const m = (await get(env, '?room=all')).msgs.find((x) => x.line); assert.deepEqual(done(), [true, true]); assert.equal(m.mark.state, 'end'); assert.match(m.mark.note, /모르는마트/);
+  await send(env, { op: 'undo', id: m.id }); assert.deepEqual(done(), [false, false]);
+  const say1 = (text) => C.readAi('{"t":"work","big":"van","sub":"pay","store":"노을마트","equip":["우리카드"]}', [], text).t; assert.equal(say1('노을마트\n우리카드 52,000원\n승인확인바랍니다'), 'chat'); assert.equal(say1('노을마트 카카오페이 승인 확인 안 됨, 간편결제 신청해 주세요'), 'work');
+});
 await t('LINE 글 가리기: 전화·주민·계좌번호는 가리고 사업자번호·TID·수량은 남긴다', () => {
   for (const s of ['010-1234-5678', '01012345678', '010 1234 5678', '02-123-4567', '031)123-4567', '+82 10-1234-5678', '0505-1234-5678', '연락처:010.1234.5678']) assert.match(maskLine(s), /^(연락처:)?\(전화번호 가림\)$/, s);
   assert.equal(maskLine('국민은행 123456-04-123456'), '국민은행 (계좌번호 가림)'); assert.equal(maskLine('900101-1234567'), '(주민번호 가림)');

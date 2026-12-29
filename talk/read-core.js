@@ -40,7 +40,15 @@ export async function readFlow(id, photos, io) {
     return { jobs: c.jobs };
   }
   if (r.read.t === 'step' || r.read.t === 'done') {   // 진행·완료 보고: 업무가 하나로 뚜렷하면 바로 적고, 아니면 사람이 고른다
-    const a = r.read, st = a.store ? sureStore(await io.stores(), a.store) : null, at = st ? await io.jobsAt(st) : [], j = st && sureJob(at, a);
+    const a = r.read;
+    if (a.stores) {   // "가나마트, 다라마트 등록 완료"처럼 매장이 여러 곳이면 업무가 뚜렷한 곳에 모두 적고, 못 찾은 곳은 이름을 남긴다
+      const all = await io.stores(), ids = [], lost = [];
+      for (const said of a.stores) { const s = sureStore(all, said), x = s && sureJob(await io.jobsAt(s), a); if (x) ids.push(x.id); else lost.push(said); }
+      if (!ids.length) return { jobs: [] };
+      const d = await io.post({ op: 'report', id, jobId: ids[0], also: ids.slice(1), lost });
+      return { jobs: [d.job, ...(d.also || [])] };
+    }
+    const st = a.store ? sureStore(await io.stores(), a.store) : null, at = st ? await io.jobsAt(st) : [], j = st && sureJob(at, a);
     if (j) return { jobs: [(await io.post({ op: 'report', id, jobId: j.id })).job] };
     // LINE 글: 등록한 적 없는 일의 진행 글이면(예: "가나마트 포스 1대 출고") 이을 업무가 없으므로 새로 등록하고 확인을 요청한다
     if (io.fresh && a.t === 'step' && a.store && a.kind && !at.some((x) => !isDone(x) && kindOf(x))) {
