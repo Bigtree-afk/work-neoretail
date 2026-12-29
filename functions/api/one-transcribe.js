@@ -8,8 +8,9 @@
  * 설계: 클라이언트가 긴 녹음을 짧은 WAV 청크로 잘라 순차 호출 → 텍스트 이어붙임.
  *   (Whisper 한 요청당 오디오 길이/크기 한계 회피). env.AI 바인딩 필요(wrangler [ai]).
  *
- * ⚠ 서버측 인증 없음 — 사이트 전체가 그러함(ONE 은 클라이언트 zoolex 게이트). 남용 방지는 별도.
+ * 🔐 관리자만 (requireAdmin).
  */
+import { requireAdmin } from '../_shared/auth.js';
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
     status,
@@ -34,7 +35,8 @@ function b64ToBytes(b64) {
 
 export async function onRequestOptions() { return json({}, 204); }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, data: who }) {
+  const no = requireAdmin({ data: who }); if (no) return no;
   if (!env.AI) return json({ ok: false, error: 'ai_not_bound', detail: 'wrangler [ai] binding=AI 필요' }, 500);
 
   let body;

@@ -13,7 +13,7 @@
 export const ADMIN_EMAILS = ['zoolex@gmail.com'];   // app-03.js / m-core.js 와 동일
 export const SESSION_COOKIE = 'ns_session';
 export const SESSION_TTL_SEC = 30 * 24 * 3600;      // 30일
-export const RECHECK_SEC = 12 * 3600;               // 12시간마다 화이트리스트 재확인
+export const RECHECK_SEC = 10 * 60;                 // 10분마다 화이트리스트 재확인 (퇴사자를 명단에서 빼면 10분 안에 막힘)
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -160,4 +160,15 @@ export function authJson(obj, status = 200, extraHeaders = {}) {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
+}
+
+/* ── 관리자 전용 API ──
+ *   화면에서 메뉴를 숨기는 것만으로는 부족하다: 주소를 아는 직원은 API 를 바로 부를 수 있다.
+ *   data 는 _middleware.js 가 채운다. SYNC_SECRET 을 가진 관리자 도구도 통과.
+ *   쓰는 법:  const no = requireAdmin(context); if (no) return no;                                  */
+export function isAdminRequest(data) {
+  return !!data && (data.nsService === 'sync' || ADMIN_EMAILS.includes(String(data.nsUser?.email || '').toLowerCase()));
+}
+export function requireAdmin({ data }) {
+  return isAdminRequest(data) ? null : authJson({ error: 'admin_only', message: '관리자만 쓸 수 있습니다' }, 403);
 }

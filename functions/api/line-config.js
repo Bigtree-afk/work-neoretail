@@ -1,10 +1,10 @@
 /**
- * LINE Messaging API 연동 설정 — 관리자 전용 (간단 토큰 보호)
+ * LINE Messaging API 연동 설정 — 관리자 전용 (관리자 구글 로그인, 2026-12-30)
  *
- *   GET  /api/line-config?admin=<ADMIN_PIN>
+ *   GET  /api/line-config
  *        → { channelAccessToken, channelSecret, parseSecret, claudeApiKey, roomMap }
  *
- *   POST /api/line-config?admin=<ADMIN_PIN>
+ *   POST /api/line-config
  *        Body: { channelAccessToken?, channelSecret?, parseSecret?, claudeApiKey?, roomMap? }
  *
  * 저장 키: line_config
@@ -16,24 +16,25 @@
  *     roomMap            : { "<lineGroupId>": { name, type } }
  *   }
  *
- * Note: ADMIN_PIN 은 환경변수에서 검사하는 게 이상적이지만, 우선 KV 의 admin_pin 키와 비교.
- *       관리자 페이지에서 PIN 을 설정해 두고, 해당 페이지에서만 이 API 를 호출하게 됨.
+ * PIN(KV admin_pin)은 이제 직원이 분류별 기본 채팅방(categoryRooms)을 바꿀 때만 본다.
+ * 열쇠·중계 주소·방 목록은 관리자 계정으로 로그인해야 보고 고칠 수 있다.
  */
 
+import { isAdminRequest } from '../_shared/auth.js';
 const KV_KEY = 'line_config';
 
-async function checkAdmin(env, request) {
-  const url = new URL(request.url);
-  const pin = url.searchParams.get('admin') || '';
+// 직원이 화면에서 바꾸는 것은 분류별 기본 채팅방뿐 (PIN 을 정해 두었으면 PIN 도 맞아야 함)
+const STAFF_KEYS = ['categoryRooms'];
+async function staffMayEdit(env, request, body) {
+  const keys = Object.keys(body);
+  if (!keys.length || !keys.every((k) => STAFF_KEYS.includes(k))) return false;
   const storedPin = await env.STORES_KV.get('admin_pin');
-  // 처음 사용 시 PIN 이 비어있으면 누구나 설정 가능 (최초 1회 자기보호 단계)
-  if (!storedPin) return true;
-  return pin && pin === storedPin;
+  return !storedPin || new URL(request.url).searchParams.get('admin') === storedPin;
 }
 
-export async function onRequestGet({ env, request }) {
+export async function onRequestGet({ env, data }) {
   if (!env.STORES_KV) return json({ error:'KV not bound' }, 500);
-  if (!await checkAdmin(env, request)) return json({ error:'unauthorized' }, 401);
+  if (!isAdminRequest(data)) return json({ error:'unauthorized' }, 401);
   const cfg = (await env.STORES_KV.get(KV_KEY, 'json')) || {};
   // 민감값은 마스킹해서 반환 (전체값은 클라에 다시 안 줌)
   const mask = (s) => !s ? '' : (s.length > 12 ? s.slice(0,4)+'…'+s.slice(-4) : '***');
@@ -57,11 +58,12 @@ export async function onRequestGet({ env, request }) {
   }, 200);
 }
 
-export async function onRequestPost({ env, request }) {
+export async function onRequestPost({ env, request, data }) {
   if (!env.STORES_KV) return text('KV not bound', 500);
-  if (!await checkAdmin(env, request)) return text('unauthorized', 401);
   let body;
   try { body = await request.json(); } catch(e){ return text('invalid json', 400); }
+  if (!body || typeof body !== 'object') return text('invalid json', 400);
+  if (!isAdminRequest(data) && !await staffMayEdit(env, request, body)) return json({ error:'unauthorized' }, 401);
   const cur = (await env.STORES_KV.get(KV_KEY, 'json')) || {};
   const keys = ['channelAccessToken', 'channelSecret', 'parseSecret', 'claudeApiKey', 'roomMap', 'categoryRooms', 'alertRecipientId', 'alertRecipientName', 'claudeRelayUrl', 'claudeRelaySecret'];
   for (const k of keys) {
@@ -77,9 +79,9 @@ export async function onRequestPost({ env, request }) {
 }
 
 /* admin PIN 설정/변경 — 별도 엔드포인트가 더 깔끔하지만 같은 파일에 묶음 */
-export async function onRequestPut({ env, request }) {
+export async function onRequestPut({ env, request, data }) {
   if (!env.STORES_KV) return text('KV not bound', 500);
-  if (!await checkAdmin(env, request)) return text('unauthorized', 401);
+  if (!isAdminRequest(data)) return json({ error:'unauthorized' }, 401);
   let body;
   try { body = await request.json(); } catch(e){ return text('invalid json', 400); }
   if (body.newAdminPin) {

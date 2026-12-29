@@ -1,18 +1,15 @@
 /**
- * 알림 수신자 테스트 발송 — POST /api/line-alert-test?admin=<PIN>
+ * 알림 수신자 테스트 발송 — POST /api/line-alert-test (관리자 로그인)
  *
  * 동작: line_config.alertRecipientId 로 테스트 LINE 메시지 push
  */
 
+import { isAdminRequest } from '../_shared/auth.js';
 const CFG_KEY = 'line_config';
 
-export async function onRequestPost({ env, request }) {
+export async function onRequestPost({ env, data }) {
   if (!env.STORES_KV) return json({ error:'KV not bound' }, 500);
-  // admin PIN 체크
-  const url = new URL(request.url);
-  const pin = url.searchParams.get('admin') || '';
-  const storedPin = await env.STORES_KV.get('admin_pin');
-  if (storedPin && pin !== storedPin) return json({ error:'unauthorized' }, 401);
+  if (!isAdminRequest(data)) return json({ error:'unauthorized' }, 401);
 
   const cfg = (await env.STORES_KV.get(CFG_KEY, 'json')) || {};
   if (!cfg.alertRecipientId) return json({ ok:false, error:'알림 수신자가 설정되지 않았습니다 — 저장 후 다시 시도' }, 400);

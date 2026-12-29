@@ -11,6 +11,7 @@
  *   진짜 사적 보호는 /one/* 에 Cloudflare Access 정책(zoolex@gmail.com 허용) 적용 필요.
  *   클라이언트는 ns_auth 로 zoolex 전용 게이트를 건다(UI 노출 차단).
  */
+import { requireAdmin } from '../_shared/auth.js';
 const TREE_KEY = 'one_tree';
 const pageKey = (id) => 'one_page_' + String(id).replace(/[^a-zA-Z0-9_-]/g, '');
 
@@ -48,6 +49,7 @@ function rawJson(bodyStr, status = 200, extra = {}) {
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === 'OPTIONS') return json({}, 204);
+  const no = requireAdmin(context); if (no) return no; // 대표 개인 노트
   if (!env.STORES_KV) return json({ error: 'KV not bound' }, 500);
   const url = new URL(request.url);
 

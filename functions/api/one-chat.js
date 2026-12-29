@@ -11,6 +11,7 @@
  * 모델: 기본 claude-opus-5(사용자 지정). 키가 Opus 5 미지원(404/403)이면 sonnet-4-5 로 폴백.
  * 비용 절감: system 프롬프트 + 직전 대화까지 프롬프트 캐싱(누적 이력이 캐시에서 읽힘).
  */
+import { requireAdmin } from '../_shared/auth.js';
 const CFG_KEY = 'line_config';
 const PRIMARY_MODEL = 'claude-opus-5';
 const FALLBACK_MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5-20250929 폐기(404) → Sonnet 5
@@ -50,7 +51,8 @@ function resolveClaudeUrl(anthropicBase) {
 export async function onRequestOptions() { return json({}, 204); }
 
 // 🔎 진단 — 마지막 Claude 호출 실패 상세(콜로·차단주체) 조회. 403 재발 원인 확정용.
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ env, data: who }) {
+  const no = requireAdmin({ data: who }); if (no) return no;
   if (!env.STORES_KV) return json({ ok: false, error: 'kv_not_bound' }, 200);
   let last = null;
   try { last = await env.STORES_KV.get('one_chat_last_error', 'json'); } catch (_) {}
@@ -58,6 +60,7 @@ export async function onRequestGet({ env }) {
 }
 
 export async function onRequestPost(ctx) {
+  const no = requireAdmin(ctx); if (no) return no;
   // 🛡 어떤 경우에도 JSON 만 반환 — 미처리 예외로 Cloudflare 502(HTML) 뜨는 것 차단
   try { return await handleChat(ctx); }
   catch (e) { return json({ ok: false, error: 'server', detail: String((e && e.message) || e).slice(0, 200) }, 200); }

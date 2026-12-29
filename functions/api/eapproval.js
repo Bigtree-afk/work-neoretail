@@ -35,7 +35,7 @@ export async function onRequestGet(context) {
     const attId = new URL(request.url).searchParams.get('att');
     if (attId) {
       const a = await safeGetJson(env, attKey(attId), null);
-      return new Response(JSON.stringify({ attachment: a }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
+      return new Response(JSON.stringify({ attachment: a }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, max-age=31536000, immutable' } });
     }
   } catch (_) {}
   // ⚡ CPU 절감 (무료 플랜 요청당 10ms) — KV 원문 바이트 지문으로 ETag 를 만들어 변경 없으면 가공 없이 304.

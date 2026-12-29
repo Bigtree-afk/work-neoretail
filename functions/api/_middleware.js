@@ -60,14 +60,15 @@ export async function onRequest(context) {
 
   let refreshCookie = '';
   if (session) {
-    // 12시간마다 화이트리스트 재확인 → 삭제된 직원은 세션 만료
+    // 10분(RECHECK_SEC)마다 화이트리스트 재확인 → 삭제된 직원은 세션 만료
     const now = Math.floor(Date.now() / 1000);
     if (now - session.chk > RECHECK_SEC) {
-      const wl = await loadWhitelist(env);
-      if (!isAllowed(wl, session.email)) {
+      let wl = null;
+      try { wl = await loadWhitelist(env); } catch { /* 명단을 잠깐 못 읽으면 내보내지 않고 다음 요청 때 다시 확인 */ }
+      if (wl && !isAllowed(wl, session.email)) {
         if (!OPEN_ROUTES.has(route)) return denied({ 'set-cookie': clearSessionCookie() });
         session = null;
-      } else {
+      } else if (wl) {
         refreshCookie = sessionCookie(await signSession(env, { email: session.email, iat: session.iat, chk: now }));
       }
     }
@@ -89,8 +90,9 @@ export async function onRequest(context) {
   }
 
   const res = await context.next();
-  if (!refreshCookie) return res;
+  if (!refreshCookie && res.headers.has('x-content-type-options')) return res;
   const out = new Response(res.body, res);
-  out.headers.append('set-cookie', refreshCookie);
+  out.headers.set('x-content-type-options', 'nosniff'); // 올린 파일을 브라우저가 멋대로 웹페이지로 열지 않게
+  if (refreshCookie) out.headers.append('set-cookie', refreshCookie);
   return out;
 }

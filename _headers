@@ -1,3 +1,12 @@
+# ── 모든 화면: 다른 사이트가 이 화면을 틀 안에 넣어 속여 누르게 하는 것을 막고, 늘 https 로만 (2026-12-30)
+#    API 응답에는 이 파일이 적용되지 않는다 → functions/api/_middleware.js 가 따로 붙인다.
+/*
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000
+  ! Access-Control-Allow-Origin
+
 # ──────────────────────────────────────────────────────────────────
 # Cloudflare Pages 캐시 정책 — 버전 업데이트 신뢰성 (2026-06-11)
 #

@@ -7,6 +7,7 @@
  *
  * 서버측 Claude 키 재사용(line_config.claudeApiKey). 별도 키 불필요.
  */
+import { requireAdmin } from '../_shared/auth.js';
 const CFG_KEY = 'line_config';
 const CLAUDE_MODEL = 'claude-opus-5';                    // 회의록 정리 — 품질 우선(Opus)
 const FALLBACK_MODEL = 'claude-sonnet-5';     // Opus 미가용(404/403) 시 폴백 (2026-12-03: 폐기된 sonnet-4-5 → Sonnet 5)
@@ -47,7 +48,8 @@ function resolveClaudeUrl(anthropicBase) {
 
 export async function onRequestOptions() { return json({}, 204); }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, data: who }) {
+  const no = requireAdmin({ data: who }); if (no) return no;
   if (!env.STORES_KV) return json({ ok: false, error: 'kv_not_bound' }, 200);
 
   let body;
