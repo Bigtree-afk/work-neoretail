@@ -8,7 +8,7 @@
  *     canShare(파일?) → 휴대폰 공유창을 쓸 수 있는가, share({title,text,url|files}) }
  */
 import { FROM_KEYS, PARTS, blankQuote, cleanGuide, cleanQuote, live, missing, ordered, noPrice, priceKey, publicDoc, addDays, dayText, sumParts, today, totals, won, VALID_DAYS } from './core.js';
-import { drawPages, fileName, pdfFile, toImage } from './pdf.js';
+import { drawPages, fileName, pdfFile, printPages, toImage } from './pdf.js';
 import { docFile, fill, fromQuote, holds, parseTemplate, readTerms, valuesOf } from './contract.js';
 import { APART, INCLUDED, KIT, MONTHLY, choices, hear, kindOf, placeOf, slotOf, tidy } from './listen.js';
 import { SECTIONS, SOFTS, labelOf, partOf, pickList, rowName, rowOf, secOf } from './sections.js';
@@ -217,7 +217,7 @@ export async function mountQuotes(el, host) {
       <div class="card qt-pad"><div class="qt-add"><span class="qt-ac"><input id="quoteItemInput-q" autocomplete="off" placeholder="표에 없는 장비를 이름이나 모델로 찾기" aria-label="장비 검색" data-ac="quoteItem"><span id="quoteItemSuggest-q" class="qt-sug" style="display:none"></span></span></div>
       <label class="qt-memo">비고 (고객에게 보여요)<textarea id="qtMemo" rows="3" placeholder="예: 설치비 포함, 설치는 계약 후 7일 안">${esc(q.memo)}</textarea></label></div>
     </div>
-    <div class="qt-side"><div class="card qt-pad" id="qtSend"><div id="qtAct"></div></div><details class="card qt-pad qt-prev" ${phone() ? '' : 'open'}><summary>고객이 받을 견적서 미리보기</summary><div id="qtPages" class="qt-pages" aria-label="견적서 미리보기"></div></details></div></div>
+    <div class="qt-side"><div class="card qt-pad" id="qtSend"><div id="qtAct"></div></div><details class="card qt-pad qt-prev" ${phone() ? '' : 'open'}><summary>고객이 받을 견적서 미리보기</summary><div id="qtOut" class="qt-btns"></div><div id="qtPages" class="qt-pages" aria-label="견적서 미리보기"></div></details></div></div>
     <div class="qt-dock"><span id="qtDock"></span><button class="btn btn-primary" data-do="tosend">보내기</button></div>`;
   }
   /** 고른 회사 정보에서 견적서에 나오는 것과 비어 있는 것 */
@@ -349,6 +349,9 @@ export async function mountQuotes(el, host) {
     const src = live(S.q).map((x) => [x, by.get(x.ref)]), diff = src.filter(([x, y]) => !x.inc && y && y.price != null && y.price !== x.price).map(([x]) => x), about = src.filter(([x, y]) => !y && !x.free && info(x).guide && info(x).guide.price === x.price).map(([x]) => x), unknown = src.filter(([x, y]) => !x.free && !x.inc && (!y || y.price == null) && !about.includes(x)).map(([x]) => x);
     const parts = sumParts(publicDoc(S.q, () => false));
     const dock = $('#qtDock'); if (dock) dock.innerHTML = `<small>장비 대금</small> <b>${won(t.total)}원</b>${t.month ? `<br><small>매달</small> ${won(t.month.total)}원` : ''}`;
+    // 미리보기 위: 가격 확인만 남았으면 단추 하나로 확인과 함께 한다
+    const out = $('#qtOut'), check = gap.length === 1 && gap[0] === '가격 확인', no = off || (gap.length && !check) ? 'disabled' : '', pre = check ? '가격 확인하고 ' : '';
+    if (out) out.innerHTML = `${phone() ? '' : `<button class="btn btn-primary btn-sm" data-do="print" ${no}>${pre}인쇄</button>`}<button class="btn btn-outline btn-sm" data-do="pdfnow" ${no}>${pre}PDF 저장</button>${gap.length && !check ? '<small>비어 있는 것을 채우면 인쇄하고 저장할 수 있어요</small>' : ''}`;
     box.innerHTML = `<div class="qt-pay"><section><h4>장비 대금 <small>한 번</small></h4><b>${won(t.total)}원</b><p>${parts.length > 1 ? parts.map((p) => `<span>${esc(p.name)}<i>${won(p.sum)}</i></span>`).join('') : ''}<span>공급가액<i>${won(t.supply)}</i></span><span>부가세<i>${won(t.vat)}</i></span></p></section>
       <section><h4>프로그램 사용료 <small>매달</small></h4><b>${won(t.month ? t.month.total : 0)}원</b>${t.month ? `<p><span>공급가액<i>${won(t.month.supply)}</i></span><span>부가세<i>${won(t.month.vat)}</i></span></p>` : '<p>넣은 프로그램이 없어요</p>'}</section></div>
       ${rest.length ? `<p class="qt-gap">아직 비어 있어요: ${esc(rest.join(', '))}</p>` : ''}
@@ -461,6 +464,7 @@ export async function mountQuotes(el, host) {
   }
   /** 다른 견적으로 넘어가기 전에 남은 것을 저장한다. 저장하지 못했을 때만 묻는다 */
   const leave = async (go) => { if (unsaved()) await flush(); if (!unsaved()) { S.fail = ''; return go(); } S.next = go; const b = $('#qtSay'); b.className = 'qt-say bad'; b.innerHTML = '저장하지 못한 내용이 있어요 <button class="btn btn-primary btn-sm" data-do="keep">저장하고 넘어가기</button> <button class="btn btn-outline btn-sm" data-do="drop">버리고 넘어가기</button>'; };
+  const priced = () => { const k = priceKey(cleanQuote(S.q)); if (S.q.priceOk !== k) { S.q.priceOk = k; S.dirty = true; } };
   const linkText = () => `${S.q.to.name} 견적서예요. ${dayText(today(S.link.until))}까지 볼 수 있어요. ${S.q.from.name}`;
   const share = (how, d) => host.share(d).then(() => sent(how), (e) => { if (!e || e.name !== 'AbortError') say('보내기 창을 열지 못했어요. 주소 복사나 저장을 눌러 주세요', true); });
   // 보내기를 누른 것만 안다. 고객이 받았는지는 알 수 없다
@@ -522,6 +526,8 @@ export async function mountQuotes(el, host) {
     save: () => { S.fail = ''; showState(); flush(); },
     // 공유창은 누른 그 순간에만 열 수 있다(사파리) → 파일을 먼저 만들어 두고, 보내기는 따로 누른다
     pdf: () => run(async () => { await save(); const d = doc(); S.file = new File([await pdfFile(drawPages(d, await photos(d)))], fileName(d), { type: 'application/pdf' }); return '파일을 만들었어요. 보내거나 저장해 주세요'; }),
+    print: () => run(async () => { priced(); await save(); const d = doc(); await printPages(drawPages(d, await photos(d)), fileName(d).replace(/\.pdf$/, '')); return '인쇄 창을 열었어요'; }),
+    pdfnow: () => run(async () => { priced(); await save(); const d = doc(), f = new File([await pdfFile(drawPages(d, await photos(d)))], fileName(d), { type: 'application/pdf' }), m = await host.save(f, f.name); sent('file'); return m || 'PDF 파일을 저장했어요. 다운로드 폴더에 있어요'; }),
     sendfile: () => share('file', { files: [S.file], title: S.file.name }),
     savefile: () => run(async () => { const m = await host.save(S.file, S.file.name); sent('file'); return m || '이 기기에 저장했어요'; }),
     send: () => share('link', { title: '견적서', text: linkText(), url: host.linkUrl(S.link.token) }),

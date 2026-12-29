@@ -75,3 +75,4 @@
 .qt .qs .qt-row>[data-k=price]{grid-area:p;margin:0 4px 8px 0;width:auto}.qt .qs .qt-row>[data-k=qty]{grid-area:q;margin:0 10px 8px 0;width:auto}.qt .qs-b select{font-size:14px;padding:0 4px}.qs-t{font-size:14px}
 .qs .qt-row .qs-w,.qs .qt-row .qs-d{grid-column:1/-1;grid-row:auto}
 .qt-f>label{flex:1 1 92px;width:auto!important}.qt{padding-bottom:76px}.qt-dock{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;align-items:center;justify-content:space-between;gap:10px;background:#fff;border-top:1px solid var(--gray-300,#D1D5DB);padding:8px 14px calc(8px + env(safe-area-inset-bottom))}.qt-dock b{font-size:17px}.qt-dock .btn{padding:11px 22px}}
+#qtOut{margin:0 0 8px;align-items:center}#qtOut small{color:var(--gray-600,#4B5563)}

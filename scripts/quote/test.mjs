@@ -239,7 +239,7 @@ await t('더한 값: 묶음 소계를 더하면 공급가액, 부가세를 더�
   assert.match(C.vatNote({ vat: '별도' }), /별도/); assert.match(C.vatNote({ vat: '포함' }), /포함/);
 });
 await t('섹션 표: 말한 용도와 프로그램 회사대로 줄을 나누고, 세부 품목은 같은 상품을 하나로 묶는다', () => {
-  for (const [k, say, want] of [['저울', '정육 저울', '정육 저울'], ['저울', '저울', '청과 저울'], ['저울 라벨지', '생선 라벨지', '생선 저울 라벨지'], ['포스 다이', '무전동 계산대', '무전동 포스 다이'], ['포스 다이', '계산대', '포스 다이'], ['포스 프로그램 사용료', '토마토 사용료', '토마토 포스'], ['포스 프로그램 사용료', '', '투게더 OPR'], ['돈통', '돈통', '돈통']]) assert.equal(X.rowName(k, say), want, say);
+  for (const [k, say, want] of [['저울', '정육 저울', '정육 저울'], ['저울', '저울', '청과 저울'], ['저울', '생선 저울', '생선 저울'], ['저울', '야채 저울', '청과 저울'], ['저울 라벨지', '생선 라벨지', '생선 저울 라벨지'], ['포스 다이', '무전동 계산대', '무전동 포스 다이'], ['포스 다이', '계산대', '포스 다이'], ['포스 프로그램 사용료', '토마토 사용료', '토마토 포스'], ['포스 프로그램 사용료', '', '투게더 OPR'], ['돈통', '돈통', '돈통']]) assert.equal(X.rowName(k, say), want, say);
   const P = (ref, name, spec, more) => ({ ref, name, spec, category: '포스다이', price: null, cond: '', ...more }), l = [P('a', '포스다이(전동)', 'X-2300S'), P('b', '신)우)포스다이(전동)', 'X-2300S', { price: 5 }), P('c', '포스다이(무전동)', 'X-1800S'), P('d', '포스다이(전동)(중고)', 'X-2300S', { price: 3 }), P('e', '저울', 'x', { category: '전자저울' })];
   assert.deepEqual(X.pickList('포스 다이', l, L.tidy).map((x) => x.ref), ['b', 'd']); assert.deepEqual(X.pickList('무전동 포스 다이', l, L.tidy).map((x) => x.ref), ['c']); assert.equal(X.pickList('서버', l, L.tidy), null);
   for (const s of X.SECTIONS) for (const r of s.rows) { assert.equal(C.partOf({ kind: r.k, month: s.month }), X.SECTIONS.indexOf(s), r.k); assert.ok(!/\d{4,}/.test(JSON.stringify(r))); }

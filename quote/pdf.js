@@ -141,6 +141,16 @@ export async function pdfFile(canvases) {
 export async function toImage(blob) { try { return blob ? await createImageBitmap(blob) : null; } catch (_) { return null; } }
 
 export const fileName = (doc) => `견적서_${doc.to.name}_${doc.no || doc.date}.pdf`.replace(/[\\/:*?"<>|\s]+/g, '_');
+/** 미리보기와 똑같은 쪽들을 A4 로 인쇄한다. 숨긴 틀에 쪽 그림만 넣어 화면의 단추나 표가 함께 찍히지 않는다 */
+export async function printPages(canvases, title) {
+  document.querySelectorAll('iframe.qt-print').forEach((f) => f.remove());
+  const f = document.createElement('iframe'); f.className = 'qt-print'; f.title = '인쇄'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.append(f);
+  const d = f.contentDocument, css = d.createElement('style'); css.textContent = '@page{size:A4;margin:0}html,body{margin:0}img{display:block;width:210mm;height:296.5mm;break-after:page}img:last-child{break-after:auto}';
+  d.head.append(css); d.title = title;
+  await Promise.all(canvases.map((c) => { const im = d.createElement('img'); im.src = c.toDataURL('image/png'); d.body.append(im); return im.decode(); }));
+  // 크롬은 저장할 파일 이름을 바깥 화면 제목에서 가져오기도 한다
+  const was = document.title; document.title = title; f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => { document.title = was; }, 1000);
+}
 export function saveFile(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
