@@ -594,6 +594,14 @@ await t('LINE 글: 한도에 닿으면 기다렸다가 이어 읽고, 매장이 
   const j = (await send(env, AS())).jobs[0], r = await feedLine(env, items, { from: now - 1000 }, now); assert.deepEqual([r.stop, r.state.wait.length, r.state.wait[0][2]], ['site_limit', 1, 0]);
   env.AI_DAILY_NEURONS = '3000'; const b = await feedLine(env, items, r.state, now); assert.deepEqual([b.added, b.state.wait], [0, []]); const d = JSON.parse(rowOf(env, j.id).data); assert.ok(C.isDone(d)); assert.equal(d.completedBy, '오솔길');
 });
+await t('LINE 글: 등록한 적 없는 일의 진행 글은 새로 등록하고, 진행 중인 업무가 여럿이거나 매장이 없으면 사람이 고른다', async () => {
+  for (const [kind, store, jobs, state] of [['sale', '노을마트', 0, 'job'], ['supplies', '모르는마트', 0, 'job'], ['van', '노을마트', 0, 'job'], ['sale', '', 0, 'pick'], ['as', '노을마트', 2, 'pick'], ['as', '노을마트', 1, 'step']]) {
+    const { env } = AI({ t: 'step', big: kind, store, act: 'more' }), now = Date.now(), put = env.STORES_KV.get; env.STORES_KV.get = async (k, o) => (k === 'stores' ? JSON.stringify([{ id: S.id, storeName: S.name }]) : put.call(env.STORES_KV, k, o));
+    for (let i = 0; i < jobs; i++) await send(env, AS()); const r = await feedLine(env, [{ id: 'x', ts: now, room: 'R', sender: '오솔길', text: store + ' 본체 1대 출고완료' }], { from: now - 1000 }, now);
+    const m = (await get(env, '?room=all')).msgs.find((x) => x.line); assert.deepEqual([r.state.wait.length, m.mark && m.mark.state, count(env)], [0, state, jobs + (state === 'job' ? 1 : 0)], kind + store + jobs);
+    if (state === 'job') { const j = JSON.parse(rowOf(env, m.mark.jobId).data); assert.deepEqual([C.kindOf(j), j.storeId, C.needsCheck(j)], [kind, store === S.name ? S.id : '', true]); }
+  }
+});
 await t('LINE 글 가리기: 전화·주민·계좌번호는 가리고 사업자번호·TID·수량은 남긴다', () => {
   for (const s of ['010-1234-5678', '01012345678', '010 1234 5678', '02-123-4567', '031)123-4567', '+82 10-1234-5678', '0505-1234-5678', '연락처:010.1234.5678']) assert.match(maskLine(s), /^(연락처:)?\(전화번호 가림\)$/, s);
   assert.equal(maskLine('국민은행 123456-04-123456'), '국민은행 (계좌번호 가림)'); assert.equal(maskLine('900101-1234567'), '(주민번호 가림)');

@@ -1,7 +1,7 @@
 /**
  * 💬 업무 메신저 — 글 하나를 AI 로 읽어 처리하는 순서. 화면(read.js)과 서버(LINE 글, functions/_shared/line-feed.js)가 같이 쓴다.
  */
-import { phoneIn, sureJob, sureStore } from './job-rules.js';
+import { isDone, kindOf, phoneIn, sureJob, sureStore } from './job-rules.js';
 
 /** 매장 등록 창에서 등록한 매장을 work 매장 목록에 섞는다. work 에 같은 매장이 있으면 그 매장의 별명으로만 더한다 */
 export function mixSites(raw, sites) {
@@ -21,7 +21,7 @@ export const nameOf = (p) => [p.name, p.spec].filter(Boolean).join(' ').slice(0,
 
 /**
  * 글을 읽히고, 업무면 매장과 장비를 맞춰 등록하고, 진행·완료 보고면 업무가 하나로 뚜렷할 때만 적는다.
- * @param io { post(body), stores(): 매장 목록, jobsAt(매장): 그 매장의 업무, find(이름, 개수): 상품 }
+ * @param io { post(body), stores(): 매장 목록, jobsAt(매장): 그 매장의 업무, find(이름, 개수): 상품, fresh: 이을 업무가 없는 진행 글을 새로 등록 }
  * @return { why: 읽지 못한 까닭, reason, jobs: 저장된 업무 }
  */
 export async function readFlow(id, photos, io) {
@@ -40,8 +40,14 @@ export async function readFlow(id, photos, io) {
     return { jobs: c.jobs };
   }
   if (r.read.t === 'step' || r.read.t === 'done') {   // 진행·완료 보고: 업무가 하나로 뚜렷하면 바로 적고, 아니면 사람이 고른다
-    const st = r.read.store ? sureStore(await io.stores(), r.read.store) : null, j = st && sureJob(await io.jobsAt(st), r.read);
+    const a = r.read, st = a.store ? sureStore(await io.stores(), a.store) : null, at = st ? await io.jobsAt(st) : [], j = st && sureJob(at, a);
     if (j) return { jobs: [(await io.post({ op: 'report', id, jobId: j.id })).job] };
+    // LINE 글: 등록한 적 없는 일의 진행 글이면(예: "가나마트 포스 1대 출고") 이을 업무가 없으므로 새로 등록하고 확인을 요청한다
+    if (io.fresh && a.t === 'step' && a.store && a.kind && !at.some((x) => !isDone(x) && kindOf(x))) {
+      const c = await io.post({ op: 'create', ai: true, msgId: id, rid: 'aimsg' + String(id).padStart(12, '0'), kind: a.kind, sub: '', text: r.text, todo: a.act === 'ship' ? ['ship'] : [], cost: '', mode: '', assignee: a.assignee,
+        store: st ? { id: st.id, name: st.name, address: st.address, bizNo: st.bizNo } : { name: a.store }, items: a.kind === 'supplies' ? [{ type: '소모품/기타', qty: '' }] : [], equip: [], photos: photos || [] });
+      return { jobs: c.jobs };
+    }
   }
   return { jobs: [] };
 }

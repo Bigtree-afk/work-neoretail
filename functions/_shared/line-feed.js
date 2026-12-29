@@ -76,7 +76,7 @@ export async function feedLine(env, items, state, now = Date.now()) {
       const m = await db.prepare(`SELECT text FROM talk_messages WHERE id = ?1 AND kind = 'text'`).bind(id).first(); if (!m) continue;   // 그사이 지운 글
       if (!worthReading(m.text)) { await post({ op: 'mark', id, state: 'chat' }); done.push([id, 'chat']); continue; }
       if (!products) await loadProducts();
-      const r = await readFlow(id, [], { post, stores: loadStores, find: (q, n) => searchProducts(products, q, n), jobsAt: (s) => onRequestGet(ctx(email, '?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name))).then(answer).then((x) => x.jobs) });
+      const r = await readFlow(id, [], { fresh: true, post, stores: loadStores, find: (q, n) => searchProducts(products, q, n), jobsAt: (s) => onRequestGet(ctx(email, '?storeId=' + encodeURIComponent(s.id) + '&name=' + encodeURIComponent(s.name))).then(answer).then((x) => x.jobs) });
       if (r.reason === 'site_limit' || r.reason === 'account_limit' || r.reason === 'off') { stop = r.reason; left.push(w); }   // 한도가 다시 차면 이어서 읽는다
       else if (r.why && tries + 1 < TRIES) left.push([id, email, tries + 1]);
       else done.push([id, r.why ? r.reason : 'ok']);
