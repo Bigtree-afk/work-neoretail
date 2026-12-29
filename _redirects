@@ -4,3 +4,21 @@
 #   /m/newjob/  → m/newjob/index.html
 # Cloudflare 가 디렉토리 + index.html 자동 매핑 + trailing-slash 자동 처리하므로
 # _redirects 에 별도 규칙이 필요 없음.
+
+# 전에 사이트로 나갔던 저장소 파일 (2026-12-30). 배포에서 빼도 Cloudflare 가 전에 열린 파일을
+# 최대 일주일 더 보여 주므로(asset preservation), 주소 자체를 첫 화면으로 돌린다. 이 폴더 이름은 화면 주소로 쓰지 않는다.
+/CLAUDE.md / 302
+/TODO.md / 302
+/wrangler.toml / 302
+/.gitignore / 302
+/.gitattributes / 302
+/probe.jpg / 302
+/.claude/* / 302
+/.wrangler/* / 302
+/.github/* / 302
+/cron-worker/* / 302
+/docs/* / 302
+/preview/* / 302
+/proxy/* / 302
+/scripts/* / 302
+/sync/* / 302

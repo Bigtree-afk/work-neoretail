@@ -87,6 +87,9 @@ await ok('사이트로 나가는 파일에 문서·스크립트·설정이 없�
   execSync('bash scripts/build-site.sh', { cwd: root });
   for (const x of ['CLAUDE.md', 'TODO.md', 'wrangler.toml', 'docs', 'scripts', 'sync', 'proxy', 'preview', 'cron-worker', 'functions', '.claude', '.wrangler', '.github'])
     assert.equal(existsSync(new URL('_site/' + x, root)), false, x);
+  // 전에 나갔던 주소는 첫 화면으로 돌린다 (배포에서 빼도 Cloudflare 가 일주일쯤 더 보여 줌)
+  const redirects = readFileSync(new URL('_redirects', root), 'utf8');
+  for (const x of ['/CLAUDE.md', '/wrangler.toml', '/docs/*', '/scripts/*', '/sync/*', '/proxy/*', '/preview/*']) assert.ok(redirects.includes(`\n${x} / 302\n`), x);
   // 화면이 부르는 파일은 모두 들어 있다
   for (const page of execSync('find _site -name "*.html"', { cwd: root }).toString().trim().split('\n')) {
     const html = readFileSync(new URL(page, root), 'utf8');
