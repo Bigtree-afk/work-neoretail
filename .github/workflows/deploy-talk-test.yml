@@ -21,12 +21,6 @@ jobs:
           accountId: 47fe6e69c0f12d671ca1b1e666916b6a
           workingDirectory: dist-talk-test
           command: pages deploy . --project-name work-talk-test --branch=talk-test --commit-message "Talk test ${{ github.sha }}"
-      # LINE 글을 테스트 메신저에 넣는 일꾼. 배포한 뒤 한 번 불러 알람을 걸어 둔다
-      - name: Deploy LINE feed
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: 47fe6e69c0f12d671ca1b1e666916b6a
-          workingDirectory: scripts/talk/test-site/line-feed
-          command: deploy
-      - run: curl -fsS --retry 6 --retry-delay 10 --retry-all-errors https://work-talk-test-line-feed.zoolex.workers.dev/
+      # LINE 글을 넣는 일꾼의 알람이 걸려 있는지 확인한다 (scripts/talk/test-site/line-feed/README.md)
+      - run: curl -fsS --max-time 20 --retry 3 --retry-delay 5 --retry-all-errors https://work-talk-test-line-feed.zoolex.workers.dev/
+        continue-on-error: true

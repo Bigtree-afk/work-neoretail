@@ -1,7 +1,7 @@
 /**
  * 💬 LINE 글을 테스트 메신저에 넣기 (2026-12-29 사용자 결정, 테스트 메신저에만)
  *
- * 부르는 곳은 scripts/talk/test-site/line-feed/worker.js 하나다. 운영 KV 에서는 line_raw_queue 만 읽고 아무것도 쓰지 않는다.
+ * 부르는 곳은 scripts/talk/test-site/line-feed/api.js 하나다 (테스트 사이트에만 있는 주소).
  *   1) 새 글을 비밀번호·전화번호를 가려서 대화방에 넣는다. 글마다 rid 가 정해져 있어 두 번 들어가지 않는다
  *   2) 넣은 글을 AI 가 읽어 등록·진행·완료로 적는다. 화면이 쓰는 순서(talk/read-core.js)와 같고 하루 상한도 같이 쓴다
  * 휴대폰 알림은 보내지 않는다. LINE 으로 보내는 것도 없다.
@@ -15,7 +15,7 @@ import { ensure, msgStmt, parse } from './talk.js';
 import { CATEGORIES, ensureProducts, toPublic } from './products.js';
 import { briefSites, ensureSites, sitesOn } from './talk-sites.js';
 
-const PER_RUN = 8, TRIES = 3, KEEP = 2 * 864e5;
+const PER_RUN = 2, TRIES = 3, KEEP = 2 * 864e5;
 const BIZ = /\d{3}-\d{2}-\d{5}(?!\d)/g;
 /** 비밀번호, 전화번호, 주민번호, 계좌번호를 가린다. 사업자번호와 TID 는 업무에 필요해 남긴다 */
 export function maskLine(text) {
@@ -49,8 +49,11 @@ export async function feedLine(env, items, state, now = Date.now()) {
   for (const x of live.filter((y) => !had.has(y.id)).sort((a, b) => a.ts - b.ts)) {
     const text = maskLine(x.text).trim().slice(0, 2000), who = staffFor(users, x.sender);
     if (text) {
-      const r = await msgStmt(db, { rid: 'line-' + x.id, room: roomFor(rooms[x.room]), kind: 'text', email: who ? who.email : 'line', author: who ? who.name : String(x.sender || 'LINE').slice(0, 40), text, at: Number(x.ts) }).all(), id = ((r.results || [])[0] || {}).id;
-      if (id) { added++; wait.push([id, who ? who.email : users[0].email, 0]); }
+      const r = await msgStmt(db, { rid: 'line-' + x.id, room: roomFor(rooms[x.room]), kind: 'text', email: who ? who.email : 'line', author: who ? who.name : String(x.sender || 'LINE').slice(0, 40), text, at: Number(x.ts) }).all(), fresh = ((r.results || [])[0] || {}).id;
+      // 지난번에 넣기만 하고 끊긴 글이면 이어서 읽는다
+      const id = fresh || ((await db.prepare(`SELECT m.id FROM talk_messages m LEFT JOIN talk_marks k ON k.msg_id = m.id WHERE m.rid = ?1 AND k.msg_id IS NULL`).bind('line-' + x.id).first()) || {}).id;
+      if (fresh) added++;
+      if (id && !wait.some((w) => w[0] === id)) { wait.push([id, who ? who.email : users[0].email, 0]); }
     }
     seen.push(x.id);
   }

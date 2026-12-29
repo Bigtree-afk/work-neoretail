@@ -2,6 +2,8 @@
 //   node scripts/talk/test.mjs
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { onRequestPost as feedPost } from './test-site/line-feed/api.js';
 import assert from 'node:assert/strict';
 import { onRequestGet, onRequestPost } from '../../functions/api/talk.js';
 import { onRequestPost as jobsPost } from '../../functions/api/jobs.js';
@@ -580,7 +582,11 @@ await t('LINE 글: 가리고 넣고, 직원 이름과 방을 맞추고, 두 번 
   const pushed = later.length, r = await feedLine(env, items, { from: now - 6e4 }, now); assert.deepEqual([r.added, r.done.map((x) => x[1]), r.state.seen, r.state.wait], [2, ['ok', 'chat'], ['b', 'c', 'd'], []]);
   const m = (await get(env, '?room=sale')).msgs[0], c = (await get(env, '?room=all')).msgs[0]; assert.deepEqual([m.text, m.author, m.mine, m.line, m.at, m.mark.state], ['노을마트 용지 3박스 (전화번호 가림) 비번 [가림]', '한바다', true, true, now - 5000, 'job']); assert.deepEqual([c.author, c.mark.state], ['오솔길', 'chat']);
   const j = JSON.parse(rowOf(env, m.mark.jobId).data); assert.deepEqual([j.createdBy, j.supplyQty, C.needsCheck(j)], ['한바다', 0, true]); assert.ok(!/5678|abcd1234/.test(seen.join() + JSON.stringify(j))); assert.equal(later.length, pushed);
-  const again = await feedLine(env, items, r.state, now); assert.deepEqual([again.added, again.done, count(env)], [0, [], 1]); assert.equal((await feedLine(env, items, { from: now - 6e4 }, now)).added, 0, '기록을 잃어도 두 번 들어가지 않는다');
+  const again = await feedLine(env, items, r.state, now); assert.deepEqual([again.added, again.done, count(env)], [0, [], 1]); const lost = await feedLine(env, items, { from: now - 6e4 }, now); assert.deepEqual([lost.added, lost.done, count(env)], [0, [], 1], '기록을 잃어도 두 번 들어가지 않는다');
+  await env.JOBS_DB.prepare(`DELETE FROM talk_marks WHERE msg_id = ?1`).bind(c.id).run(); assert.deepEqual((await feedLine(env, items, { from: now - 6e4 }, now)).done, [[c.id, 'chat']], '넣기만 하고 끊긴 글은 이어 읽는다');
+  const call = (key, body = { items, state: { from: now - 6e4 } }) => feedPost({ env, request: new Request('https://t.invalid/api/line-feed', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: JSON.stringify(body) }) });
+  assert.equal((await call('k'.repeat(40))).status, 403, '열쇠가 없으면 닫혀 있다'); await env.JOBS_DB.prepare(`INSERT INTO talk_state (k, v) VALUES ('line_key', ?1)`).bind(createHash('sha256').update('line:' + 'k'.repeat(40)).digest('hex')).run();
+  assert.equal((await call('x'.repeat(40))).status, 403); const ok2 = await call('k'.repeat(40)); assert.deepEqual([ok2.status, (await ok2.json()).added], [200, 0]);
 });
 await t('LINE 글: 한도에 닿으면 기다렸다가 이어 읽고, 매장이 뚜렷한 완료 글은 그 업무를 끝낸다', async () => {
   const { env } = AI({ t: 'done', big: 'as', store: '노을마트', end: 'free' }, { AI_DAILY_NEURONS: '10' }), now = Date.now(), items = [{ id: 'x', ts: now, room: 'R', sender: '오솔길', text: '노을마트 프린터 교체함 무상' }];

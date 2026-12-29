@@ -11,6 +11,7 @@ if (!out) throw new Error('나갈 폴더를 적어 주세요');
 const FILES = ['talk', 'ok', 'quote', 'q', 'functions/api/quotes.js', 'functions/api/quote-view.js',  'auth-guard.js', 'functions/_shared', 'functions/api/_middleware.js', 'functions/api/auth.js', 'functions/api/auth',
   'functions/api/talk.js', 'functions/api/talk', 'functions/api/stores.js', 'functions/api/file.js', 'functions/api/products.js', 'functions/api/install-ok.js', 'functions/api/whitelist.js'];
 for (const f of FILES) { mkdirSync(dirname(join(out, f)), { recursive: true }); cpSync(f, join(out, f), { recursive: true }); }
+cpSync('scripts/talk/test-site/line-feed/api.js', join(out, 'functions/api/line-feed.js'));   // LINE 글 받는 주소 (운영에는 없다)
 cpSync('scripts/talk/test-site/wrangler.toml', join(out, 'wrangler.toml'));
 
 function edit(file, ...pairs) {
@@ -31,7 +32,8 @@ edit('functions/api/auth/pair.js', ['const email = ((r.results || [])[0] || {}).
 edit('functions/api/products.js', ["ADMIN_EMAILS.includes(String(email || '').toLowerCase())", "email === 'user1@test.invalid'"]);
 // 견적서: 예시 회사와 양식은 테스트 DB 에만 있다. 고객 링크도 여기서는 로그인한 사람만 연다
 edit('functions/api/quotes.js', ["ADMIN_EMAILS.includes(String(email || '').toLowerCase())", "email === 'user1@test.invalid'"]);
-edit('functions/api/_middleware.js', ["  'quote-view', ", "  // 'quote-view', "]);
+edit('functions/api/line-feed.js', ['../../../../functions/_shared/', '../_shared/']);
+edit('functions/api/_middleware.js', ["  'quote-view', ", "  'line-feed', // 'quote-view', "]);
 edit('talk/quote/index.html', ['견적서 · 업무 메신저', '견적서 · 메신저 테스트'], ['#1E3A5F', '#9A3412'], ['<b>견적서</b>', '<b>견적서 (테스트)</b>']);
 edit('q/index.html', ['<main id="quoteView"', '<p style="margin:0;padding:10px 16px;background:#9A3412;color:#fff;font:600 14px sans-serif">테스트 견적서예요. 실제 견적이 아니에요.</p><main id="quoteView"']);
 writeFileSync(join(out, 'index.html'), '<!DOCTYPE html><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=/talk/"><title>메신저 테스트</title>');
