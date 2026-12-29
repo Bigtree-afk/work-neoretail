@@ -109,12 +109,14 @@ export function picker(host, ph, onPick) {
 export function showDlg(d) { if (d.open) return; const i = $('idea'); if (i && i.open && !i.matches(':modal')) d.show(); else d.showModal(); }
 
 // ── 사진 ───────────────────────────────────────────────────────────────
-/** 긴 변 1600px(side) JPEG 로 줄인다 (위치 정보 같은 부가 정보도 이때 빠진다) */
+/** 등록증이 있을 수 있는 사진의 긴 변. 1600 이하에서는 AI 가 "푸른들" 을 "프론들" 로 읽었고, 같은 사진을 2100 으로 키우면 맞게 읽었다 (2026-12-29) */
+export const FINE = 2100;
+/** 긴 변 1600px(side) JPEG 로 줄인다 (위치 정보 같은 부가 정보도 이때 빠진다). FINE 이면 작은 사진을 키우기도 한다 */
 export async function shrink(file, side = 1600) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image(); img.src = url; await img.decode();
-    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    const big = Math.max(img.naturalWidth, img.naturalHeight), k = side === FINE && big >= 900 ? side / big : Math.min(1, side / big), c = document.createElement('canvas');
     c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82)); if (!b) throw 0; return b;

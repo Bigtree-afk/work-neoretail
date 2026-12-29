@@ -2,7 +2,7 @@
  * 🏪 업무 메신저 — 매장 등록 창 (규칙은 site-rules.js, 서버는 functions/api/talk/sites.js)
  *   사업자번호를 적거나 등록증 사진을 올린다 → 이미 있으면 그 매장을 쓰고, 없으면 여기서 관제에 등록한다.
  */
-import { $, S, addPhotos, esc, photoBox, photoBtn, rid, showDlg, thumbs, withSites } from './base.js';
+import { FINE, $, S, addPhotos, esc, photoBox, photoBtn, rid, showDlg, thumbs, withSites } from './base.js';
 import { FIELDS, bizOk, digits, fmtBiz, fmtPhone, mergeSite, onlyCert, saysCert } from './site-rules.js';
 
 export const siteUI = { changed() {}, use() {} };   // use(매장): 이 매장으로 업무 등록
@@ -108,7 +108,7 @@ export function setupSites() {
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.dataset.site === 'biz') { e.preventDefault(); look(); } });
   el.addEventListener('change', async (e) => {
     if (e.target.dataset.ph !== 'site') return; const d = D, f = [...e.target.files].slice(0, 1); if (!f.length) return; d.photos = [];
-    await addPhotos(f, d.photos, () => { if (D === d) draw(); }); const p = d.photos[0]; if (D === d && p && p.key) readCert(p.key);
+    await addPhotos(f, d.photos, () => { if (D === d) draw(); }, undefined, FINE); const p = d.photos[0]; if (D === d && p && p.key) readCert(p.key);
   });
   el.addEventListener('close', () => { D = null; });
 }

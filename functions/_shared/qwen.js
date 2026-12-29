@@ -24,7 +24,7 @@ export const QWEN_MODEL = '@cf/qwen/qwen3.8-27b';
 const NEURONS_PER_INPUT_TOKEN = 0.45 / 1e6 / (0.011 / 1000);
 const NEURONS_PER_OUTPUT_TOKEN = 3.2 / 1e6 / (0.011 / 1000);
 const MAX_INPUT_CHARS = 24000;
-const IMAGE_TOKENS = 4000;      // 긴 변 1600px 사진 한 장의 넉넉한 최대치 (끝나면 실제 값으로 고친다)
+const IMAGE_TOKENS = 4500;      // 긴 변 2100px 사진 한 장의 넉넉한 최대치 (끝나면 실제 값으로 고친다)
 
 const MESSAGES = {
   off: 'AI 기능이 꺼져 있습니다.',

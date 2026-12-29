@@ -403,6 +403,7 @@ staff: 글에서 일을 맡긴 직원. ${(staff || []).join(', ')} 중에서만.
 마바식자재 용지 2박스 택배 발송 완료 → {"t":"step","big":"supplies","store":"마바식자재","act":"ship","by":"parcel"}
 사아상회 단말기 구매 문의, 가맹신청은 했고 다시 연락 주기로 함 → {"t":"work","big":"sale","sub":"add","store":"사아상회","equip":["단말기"]}
 자차상회 이동단말기 개통신청 완료 → {"t":"step","big":"van","store":"자차상회"}
+아자정육 간편결제 신청 완료 → {"t":"done","big":"van","store":"아자정육"}
 카타정육 철수 끝남, 사용료 해지해 주세요 → {"t":"work","big":"close","sub":"cancel","store":"카타정육"}
 파하홈 배달 프로그램 설치 요청 → {"t":"work","big":"as","store":"파하홈"}`;
 }

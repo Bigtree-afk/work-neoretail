@@ -6,7 +6,7 @@
  *   - 네오 자료실(aiflyer.uk)은 로그인 없이 누구나 볼 수 있는 곳이라 매장 사진을 두지 않는다.
  *   - 볼 때는 /api/file?key=… (로그인한 직원만). 공개 주소(PUBLIC_R2_BASE)는 화면에 돌려주지 않는다.
  */
-export const MAX_PHOTO = 5 * 1024 * 1024;   // 화면이 긴 변 1600px JPEG 로 줄여 보낸다 (보통 0.3MB)
+export const MAX_PHOTO = 5 * 1024 * 1024;   // 화면이 긴 변 1600~2400px JPEG 로 줄여 보낸다 (보통 0.3MB)
 
 /** @return { key } | { error } */
 export async function savePhoto(env, bytes, meta) {

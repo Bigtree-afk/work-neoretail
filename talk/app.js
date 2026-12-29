@@ -3,7 +3,7 @@
  *   업무 등록·매장 찾기·업무 카드는 jobs.js, 서버는 functions/api/talk.js
  */
 import { BIG, ROOMS, stageOf, sureStore, titleOf, worthReading } from './job-rules.js';
-import { $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
+import { FINE, $, LoginNeeded, S, addPhotos, api, esc, forget, isIOS, isPhone, loadProducts, loadStores, photoBox, photoBtn, photoKeys, post, rid, store, thumbs, showDlg } from './base.js';
 import { cache, calm, closeJob, copy, dirty, drawAll, drawFind, drawNew, findStore, hooks, loadFind, openJob, putJob, recheck, startNew, tags } from './jobs.js';
 import { choices, linkTo, picking, readMsg, reading, why } from './read.js';
 import { certMsg, loadSites, msgSites, onlyCert, openSite, readCertMsg, setupSites, siteReading, siteUI } from './sites.js';
@@ -270,7 +270,7 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', async (e) => {
   const t = e.target;
-  if (t.dataset.ph === 'say') { addPhotos(t.files, D().photos, drawDraft); t.value = ''; }
+  if (t.dataset.ph === 'say') { addPhotos(t.files, D().photos, drawDraft, undefined, FINE); t.value = ''; }
   if (t.dataset.mute) { const r = R(t.dataset.mute); r.mute = !t.checked; drawRooms(); try { await post({ op: 'mute', room: r.id, on: r.mute }); } catch (err) { r.mute = !r.mute; setErr = err.message; drawSet(); } }
 });
 const grow = () => { const t = $('box'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; };
