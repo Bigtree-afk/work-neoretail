@@ -9,6 +9,8 @@
  * 현장에서 부르는 이름은 아래 표에 더한다. 상품 이름도 같은 표로 읽는다.
  */
 
+import { OLD_KINDS, SECTIONS, rowName } from './sections.js';
+
 // [대표 이름, 부르는 이름들] — 띄어쓰기 없이 적는다
 const HEADS = [
   ['포스', 'pos시스템|포스시스템|포스기|포스본체|포스|pos|요식업포스|계산대본체|계산대조립본체|조립계산대|데스크탑'], ['키오스크', '키오스크|무인주문기|kiosk'], ['셀프계산대', '무인계산대|셀프계산대|셀프포스|sco'], ['태블릿', '테이블오더태블릿|태블릿|테블릿|테이블오더'],
@@ -168,7 +170,8 @@ function models(s) {
 
 export function hear(text, items, words = []) {
   const idx = indexOf(items);
-  let s = ' ' + String(text || '').toLowerCase().replace(/안녕하세요|이렇게\s*(?:둘|셋|넷|다섯)\S*/g, ' ').replace(/\S*(?:마트|카페|식당|편의점|매장|가게|분식집|고깃집|치킨집|빵집|슈퍼|정육점|음식점|계산대|주방|홀)\S*\s*(?:(?:하나|한\s*(?:군데|곳|대)|두\s*(?:군데|곳|대))\s*)?(?:새로\s*)?(?:오픈|하는데|차리|여는|여신|개업|갈\s*거|놓을|둘\s*거|들어갈)\S*/g, ' ')
+  let s = ' ' + String(text || '').toLowerCase().replace(/((?:무\s*)?전동)\s*계산대/g, '$1 포스 다이')   // 계산대만 말하면 매장 자리로 읽으므로 종류를 말한 것은 상품으로 바꿔 둔다
+    .replace(/안녕하세요|이렇게\s*(?:둘|셋|넷|다섯)\S*/g, ' ').replace(/\S*(?:마트|카페|식당|편의점|매장|가게|분식집|고깃집|치킨집|빵집|슈퍼|정육점|음식점|계산대|주방|홀)\S*\s*(?:(?:하나|한\s*(?:군데|곳|대)|두\s*(?:군데|곳|대))\s*)?(?:새로\s*)?(?:오픈|하는데|차리|여는|여신|개업|갈\s*거|놓을|둘\s*거|들어갈)\S*/g, ' ')
     .replace(/(\d[\d.]*|[이삼사오육칠팔구]\s*점\s*[일이삼사오육칠팔구])\s*에\s*([일이삼사오육칠팔구]|\d[\d.]*)\s*짜리/g, (_, a, b) => `${/^\d/.test(a) ? a : number(a.split('점')[0]) + '.' + number(a.split('점')[1])}*${/^\d/.test(b) ? b : number(b)} `)
     .replace(new RegExp(`((?:${LET})\\s*(?:${LET})\\s*)([일이삼사오육칠팔구]?[천백])\\s+(?=[일이삼사오육칠팔구십백천]+\\s*만)`, 'g'), '$1$2 | ')
     .replace(/\d{1,3}(?:,\d{3})+(?!\s*원|[\d,])/g, '$&원').replace(/(\d),(?=\d{3})/g, '$1').replace(/@\s*(\d{3,})(?!\d|\s*원)/g, '@ $1원').replace(/((?:단가|개당|대당)\S*\s*\d{4,})(?!\d|\s*원)/g, '$1원').replace(/(^|\s)[일이삼사오육칠팔구십백천만]+\s+아니\s+(?=[일이삼사오육칠팔구십백천]+만)/g, '$1')
@@ -268,35 +271,21 @@ export function choices(say, used, items, words = []) { const w = read(say); w.u
  * 포스 한 세트 = 포스, 포스 키보드, 써멀 프린터, 듀얼 모니터, 핸디 스캐너. 예전 견적서처럼 키보드, 프린터, 17인치 듀얼 모니터는 포스 값에 들어 있어서 '세트에 포함'(INCLUDED)으로 깐다.
  * 나머지 장비는 수량 0 으로 깔아 두고, 0 인 줄은 견적서에 나가지 않는다. 수량은 모두 직원이 바꿀 수 있다.
  */
-const COUNT = {
-  포스: (n) => n, '포스 키보드': (n) => n, '영수증 프린터': (n) => n, 서버: () => 1, '사무실 PC': (n) => Math.max(1, n - 1), '사무실 모니터': (n) => Math.max(1, n - 1) + 1, '윈도우 라이선스': (n) => n + 1 + Math.max(1, n - 1),
-  '듀얼 모니터': (n) => n, '360도 스캐너': (n) => n, '핸드 스캐너': (n) => n + 1, '라벨 프린터': (n) => (n > 8 ? 3 : n > 3 ? 2 : 1), '핸디 터미널': (n) => Math.ceil(n / 2), 저울: (n) => n + 1,
-  '포스 다이': (n) => n, '키보드 다이': (n) => n, 돈통: (n) => n, '돈통 내피': (n) => n, 공유기: () => 1, 허브: (n) => (n > 3 ? 3 : 1), 프라이스텍: (n) => (n > 6 ? 50 : 20), 바코드용지: () => 20, '저울 라벨지': () => 4,
-  설치비: (n) => n + 1, '포스 프로그램 사용료': (n) => n, '서버 프로그램 사용료': () => 1, '네트워크 서비스': () => 1,
-};
-/** 구성표의 장비 전부, 묶음별로. 예전 견적서, work 작업 등록의 투입 장비, 이카운트 품목 분류를 모아 만들었다. 장비를 더할 때는 여기에 이름만 넣으면 된다 */
-export const KIT_GROUPS = [
-  ['계산대 포스 세트', ['포스', '포스 키보드', '영수증 프린터', '듀얼 모니터', '클라이언트', '일체형 포스', '키오스크', '셀프 계산대', '금전등록기']],
-  ['컴퓨터', ['서버', '사무실 PC', '사무실 모니터', '윈도우 라이선스', '노트북', '모니터', '사무실 프린터', '키보드와 마우스', '그래픽 카드', '확장 카드', '무정전 전원장치']],
-  ['스캐너', ['360도 스캐너', '핸드 스캐너', '무선 핸드 스캐너', '180도 스캐너']],
-  ['프린터', ['라벨 프린터', '주방 프린터']],
-  ['카드 결제', ['카드 체크기', '이동단말기', '사인패드', '멀티패드', '카드 리더기']],
-  ['매장 장비', ['핸디 터미널', '핸디 터미널 거치대', '저울', '랩 포장기', '지폐계수기', '동전계수기', '출퇴근기록기', 'CCTV 카메라', '녹화기']],
-  ['계산대', ['포스 다이', '키보드 다이', '돈통', '돈통 내피', '포스다이 차단줄', '포스다이 번호등']],
-  ['네트워크', ['공유기', '허브', '멀티탭', '랜 공사']],
-  ['용지', ['프라이스텍', '바코드용지', '저울 라벨지', '포스용지']],
-  ['설치와 작업', ['설치비', '포스 프로그램', '교육과 오픈 지원', '운반비', '재고조사 비용']],
-  ['매달 내는 사용료', ['포스 프로그램 사용료', '서버 프로그램 사용료', '네트워크 서비스', '데이터 백업']],
-];
-/** 따로 견적하거나 업체에 직접 결제하기도 하는 묶음 */
-export const APART = { 계산대: KIT_GROUPS.find(([g]) => g === '계산대')[1], 저울: ['저울', '저울 라벨지'] };
+/** 구성표의 장비 전부, 섹션별로. 줄과 수량은 sections.js 한 곳에 있다 */
+export const KIT_GROUPS = SECTIONS.map((s) => [s.name, s.rows.map((r) => r.k)]);
+export const KIT = SECTIONS.flatMap((s) => s.rows).map((r) => [r.k, r.n || (() => 0)]);
+/** 따로 견적하거나 업체에 직접 결제하기도 하는 섹션 */
+const inPart = (key) => SECTIONS.find((s) => s.key === key).rows.map((r) => r.k);
+export const APART = { 계산대: inPart('desk'), 저울: inPart('scale') };
 /** 값이 포스 한 줄에 들어 있는 장비 */
 export const INCLUDED = new Set(['포스 키보드', '영수증 프린터', '듀얼 모니터']);
-export const MONTHLY = new Set(KIT_GROUPS[KIT_GROUPS.length - 1][1]);
-export const KIT = KIT_GROUPS.flatMap(([, l]) => l).map((k) => [k, COUNT[k] || (() => 0)]);
+export const MONTHLY = new Set(inPart('soft'));
 /** 상품을 고르지 않아도 이름이 정해지는 줄. 값만 적으면 된다 */
-export const JOBS = new Set(['랜 공사', '포스 프로그램', '설치비', '교육과 오픈 지원', '운반비', '재고조사 비용', ...MONTHLY]);
-const slots = KIT.filter(([k]) => !JOBS.has(k) || k === '설치비').map(([kind]) => ({ kind, w: read(kind) }));
+export const JOBS = new Set(SECTIONS.flatMap((s) => s.rows).filter((r) => r.job).map((r) => r.k));
+// 말로 찾는 줄 이름. 용도로 나눈 줄(정육 저울 …)은 옛 이름(저울)으로 찾은 뒤 rowName() 이 나눈다
+const slots = [...SECTIONS.flatMap((s) => s.rows).filter((r) => !r.base && !/^(무전동|토마토)/.test(r.k)).map((r) => r.k), ...OLD_KINDS].filter((k) => !JOBS.has(k) && !/사용료|네트워크 서비스/.test(k) || k === '설치비').map((kind) => ({ kind, w: read(kind) }));
+/** 상품 이름 → 줄 이름. 모르면 '' */
+export const kindOf = (name) => { const k = slotOf(read(name)); return k ? rowName(k, name) : ''; };
 /** 말한 장비가 구성표의 어느 줄인가 ("스캐너"처럼 넓게 말하면 세트에 든 핸드 스캐너 줄). 없으면 '' */
 export function slotOf(w) {
   if (!w || !w.heads.length) return ''; const h = w.heads[w.heads.length - 1], fit = slots.filter((s) => s.w.heads[s.w.heads.length - 1] === h && [...s.w.quals].every((q) => w.quals.has(q)));
@@ -320,7 +309,7 @@ export function placeOf(text, rest, searchStores) {
     if (hit.length === 1) return { store: hit[0] };
   }
   for (let i = 0; i < ws.length; i++) {
-    const w = ws[i]; if (!free(w) || !PLACE.test(w) || NOT_PLACE.test(w) || searchStores(w).some((s) => flat(s.name).includes(flat(w)))) continue;   // 등록 매장 여럿과 맞으면 고르지 않고 비워 둔다
+    const w = ws[i]; if (/^(?:저울|라벨)/.test(ws[i + 1] || '') || !free(w) || !PLACE.test(w) || NOT_PLACE.test(w) || searchStores(w).some((s) => flat(s.name).includes(flat(w)))) continue;   // 등록 매장 여럿과 맞으면 고르지 않고 비워 둔다
     const front = PLAIN.test(w) ? (free(ws[i - 1]) ? ws[i - 1] + ' ' : null) : ''; if (front === null) continue;
     return { name: [front + w, branch(i)].filter(Boolean).join(' ') };
   }

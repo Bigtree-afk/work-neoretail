@@ -18,6 +18,8 @@
  * 고객에게 나가는 것은 publicDoc() 이 고른 칸뿐이다. 새 칸을 더할 때는 고객이 봐도 되는지 먼저 확인할 것.
  * 원가는 견적 어디에도 담지 않는다 (cleanQuote 가 모르는 칸을 버린다).
  */
+import { SECTIONS, partOf } from './sections.js';
+
 export const VATS = ['별도', '포함'];
 export const MAX_ITEMS = 150, VALID_DAYS = 15;   // 유효기간은 견적일부터 15일이 기본
 /** 고객에게 내보내도 되는 사진: 우리가 찍은 것, 제조사 사진(공식), 직원이 써도 된다고 확인한 것(ok). 직원이 안 된다고 한 제조사 사진과 나머지는 직원 화면에만 보인다
@@ -62,12 +64,9 @@ export function cleanQuote(q) {
 
 /** 견적서에 들어가는 줄 */
 export const live = (q) => q.items.filter((x) => x.qty > 0);
-/** 견적서의 부분. 예전부터 쓰던 견적서와 같은 차례로 소계를 낸다. 계산대와 저울은 따로 견적하거나 업체에 직접 결제하는 매장이 있어 나눠 둔다 */
-export const PARTS = ['계산대 포스 세트', '컴퓨터', '매장 장비와 설치', '포스 다이와 돈통', '저울', '매달 내는 사용료'];
-export function partOf(x) {
-  const s = x.kind || x.name, set = /다이|돈통/.test(s) || /프로그램|라이선스/.test(s) ? false : /포스(?!\s*용지)|키오스크|셀프\s*계산대|클라이언트|듀얼\s*모니터|영수증\s*프린터|스캐너|금전등록기/.test(s);
-  return x.month ? 5 : /저울/.test(s) ? 4 : set ? 0 : /다이|돈통|계산대/.test(s) && !/모니터/.test(s) ? 3 : /서버|사무실|노트북|윈도우|컴퓨터|그래픽|데스크탑|(?:^|\s)PC/i.test(s) && !/프로그램/.test(s) ? 1 : 2;
-}
+/** 견적서의 섹션. 이 차례로 소계를 낸다. 마지막은 매달 내는 돈이라 합계에 넣지 않는다 */
+export const PARTS = SECTIONS.map((x) => (x.month ? x.name + ' (매달)' : x.name));
+export { partOf };
 /** 고객에게 보이는 차례대로 놓은 줄. 사진 번호도 이 차례를 따른다 */
 export const ordered = (q) => PARTS.flatMap((_, i) => live(q).filter((x) => partOf(x) === i));
 /** 프리셋이 까는 장비별 대략 가격. 진짜 값은 D1 quote_settings 에만 둔다 (저장소가 공개라서) */
@@ -130,6 +129,7 @@ export function publicDoc(q, photoOk) {
 /** 고객이 덧셈을 따라갈 수 있게 적는 말. 줄마다 적힌 금액과 맨 위 합계는 부가세만큼 다르다 */
 export const vatNote = (d) => (d.vat === '포함' ? '단가와 금액은 부가세 포함' : '단가와 금액은 부가세 별도');
 /** 합계에 드는 묶음만. 매달 내는 사용료는 빠진다 */
-export const sumParts = (d) => (d.parts || []).filter((p) => p.name !== PARTS[PARTS.length - 1]);
-export const partSum = (p) => (p.name === PARTS[PARTS.length - 1] ? `한 달 ${won(p.sum)}원, 합계와 따로` : `소계 ${won(p.sum)}원`);
+const monthly = (p) => p.name === PARTS[PARTS.length - 1] || p.name === '매달 내는 사용료';   // 뒤의 것은 전에 만든 고객 링크에 남아 있는 이름
+export const sumParts = (d) => (d.parts || []).filter((p) => !monthly(p));
+export const partSum = (p) => (monthly(p) ? `한 달 ${won(p.sum)}원, 합계와 따로` : `소계 ${won(p.sum)}원`);
 export const dayText = (s) => { const [y, m, d] = String(s).split('-'); return `${y}년 ${+m}월 ${+d}일`; };
