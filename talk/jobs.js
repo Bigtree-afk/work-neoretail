@@ -6,6 +6,7 @@ import {
   kindOf, kstDay, lineText, looksSecret, missingOf, nearStores, needsCheck, needsDeposit, normThread, planText, quoteOver, quoteText, rootDone, rootsOf, stageNo, stageOf, titleOf, todoOf, validFrom, whoOf,
 } from './job-rules.js';
 import { $, S, addPhotos, api, comma, esc, findProducts, isIOS, isPhone, photoBox, photoBtn, photoKeys, picker, post, rid, showDlg, store, thumbs } from './base.js';
+import { eqOf, nameOf } from './read-core.js';
 import { openSite, siteOf } from './sites.js';
 import { bizOk } from './site-rules.js';
 
@@ -392,8 +393,6 @@ document.addEventListener('input', (e) => {
   if (d && open) { open.d[d] = t.value; if (d === 'date' && open.mode === 'sent' && t.value) { open.d.valid = validFrom(t.value); const v = t.closest('.form').querySelector('[data-d=valid]'); v.min = t.value; v.value = open.d.valid; } if (d === 'text') pw(t.closest('.form')); }
 });
 // A/S 의 장비 칸: 적으면 상품 목록에서 골라 넣을 수 있다. 목록에 없으면 적은 그대로 둔다
-export const eqOf = (p) => ({ category: p.category, name: nameOf(p), model: p.model || '', productId: String(p.id), condition: { 신품: 'new', 중고: 'used' }[p.cond] || '' });
-const nameOf = (p) => [p.name, p.spec].filter(Boolean).join(' ').slice(0, 80);
 function suggest(t) {
   const ul = t.nextElementSibling, l = findProducts(t.value); if (!ul) return;
   ul.innerHTML = l.map((p) => `<li data-pid="${esc(p.id)}">${p.photo && /^\/api\//.test(p.photo.url || '') ? `<img src="${esc(p.photo.url)}" alt="" loading="lazy">` : ''}<span><b>${esc(p.name)}</b><small>${esc([p.spec, p.cond, p.category].filter(Boolean).join(' · '))}</small></span></li>`).join('');

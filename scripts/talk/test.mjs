@@ -17,6 +17,7 @@ import * as D from '../../talk/doc-rules.js';
 import { onRequestGet as sitesGet, onRequestPost as sitesPost } from '../../functions/api/talk/sites.js';
 import * as T from '../../talk/site-rules.js';
 import { onRequestPost as quotesPost } from '../../functions/api/quotes.js';
+import { feedLine, maskLine, roomFor } from '../../functions/_shared/line-feed.js';
 import * as C from '../../talk/job-rules.js';
 
 globalThis.fetch = async () => { throw new Error('시험 중에는 네트워크를 쓰지 않는다'); };
@@ -570,6 +571,28 @@ await t('등록증을 덜 읽었으면 사람에게 맡기고, 주민번호는 �
   assert.equal((await sites(sk({ cert: false }), { op: 'read', key: KEY('a') })).error, 'not_cert'); assert.equal((await sites(bad, { op: 'read', key: '../x' })).error, 'bad_request');
   assert.equal(T.readCert(JSON.stringify({ ...CERT, owner_name: '김하늘 000000-0000000' })).fields.owner_name, '김하늘'); assert.equal(T.readCert('음'), null);
   assert.deepEqual(['사업자등록증', '신규 매장 사업자 등록증입니다.', '사업자등록증 첨부, 포스 2대 설치 부탁'].map(T.onlyCert), [true, true, false]);
+});
+await t('LINE 글: 가리고 넣고, 직원 이름과 방을 맞추고, 두 번 넣지 않고, 알림 없이 AI 가 등록한다', async () => {
+  const { env, seen } = AI(work, { TALK_DOCS: 'sample' }), now = Date.now(); await get(env);
+  await env.JOBS_DB.prepare(`INSERT INTO talk_state (k, v) VALUES ('line_rooms', '{"R1":"장비출고"}')`).run();
+  const it = (id, o) => ({ id, ts: now - 5000, room: 'R1', sender: '한바다', text: '노을마트 용지 3박스 010-1234-5678 비번 abcd1234', ...o });
+  const items = [it('a', { ts: now - 9e6 }), it('b'), it('c', { ts: now - 4000, sender: '바깥회사 오솔길차장', text: '네', room: 'R9' }), it('d', { ts: now - 3000, sender: '모르는이', text: ' ' })];
+  const pushed = later.length, r = await feedLine(env, items, { from: now - 6e4 }, now); assert.deepEqual([r.added, r.done.map((x) => x[1]), r.state.seen, r.state.wait], [2, ['ok', 'chat'], ['b', 'c', 'd'], []]);
+  const m = (await get(env, '?room=sale')).msgs[0], c = (await get(env, '?room=all')).msgs[0]; assert.deepEqual([m.text, m.author, m.mine, m.line, m.at, m.mark.state], ['노을마트 용지 3박스 (전화번호 가림) 비번 [가림]', '한바다', true, true, now - 5000, 'job']); assert.deepEqual([c.author, c.mark.state], ['오솔길', 'chat']);
+  const j = JSON.parse(rowOf(env, m.mark.jobId).data); assert.deepEqual([j.createdBy, j.supplyQty, C.needsCheck(j)], ['한바다', 0, true]); assert.ok(!/5678|abcd1234/.test(seen.join() + JSON.stringify(j))); assert.equal(later.length, pushed);
+  const again = await feedLine(env, items, r.state, now); assert.deepEqual([again.added, again.done, count(env)], [0, [], 1]); assert.equal((await feedLine(env, items, { from: now - 6e4 }, now)).added, 0, '기록을 잃어도 두 번 들어가지 않는다');
+});
+await t('LINE 글: 한도에 닿으면 기다렸다가 이어 읽고, 매장이 뚜렷한 완료 글은 그 업무를 끝낸다', async () => {
+  const { env } = AI({ t: 'done', big: 'as', store: '노을마트', end: 'free' }, { AI_DAILY_NEURONS: '10' }), now = Date.now(), items = [{ id: 'x', ts: now, room: 'R', sender: '오솔길', text: '노을마트 프린터 교체함 무상' }];
+  const put = env.STORES_KV.get; env.STORES_KV.get = async (k, o) => (k === 'stores' ? JSON.stringify([{ id: S.id, storeName: S.name }]) : put.call(env.STORES_KV, k, o));
+  const j = (await send(env, AS())).jobs[0], r = await feedLine(env, items, { from: now - 1000 }, now); assert.deepEqual([r.stop, r.state.wait.length, r.state.wait[0][2]], ['site_limit', 1, 0]);
+  env.AI_DAILY_NEURONS = '3000'; const b = await feedLine(env, items, r.state, now); assert.deepEqual([b.added, b.state.wait], [0, []]); const d = JSON.parse(rowOf(env, j.id).data); assert.ok(C.isDone(d)); assert.equal(d.completedBy, '오솔길');
+});
+await t('LINE 글 가리기: 전화·주민·계좌번호는 가리고 사업자번호·TID·수량은 남긴다', () => {
+  for (const s of ['010-1234-5678', '01012345678', '010 1234 5678', '02-123-4567', '031)123-4567', '+82 10-1234-5678', '0505-1234-5678', '연락처:010.1234.5678']) assert.match(maskLine(s), /^(연락처:)?\(전화번호 가림\)$/, s);
+  assert.equal(maskLine('국민은행 123456-04-123456'), '국민은행 (계좌번호 가림)'); assert.equal(maskLine('900101-1234567'), '(주민번호 가림)');
+  for (const s of ['123-45-67890', '계좌 변경 123-45-67890', 'TID 1012345678', 'S/N AB0212345678', '26.12.29 용지 10박스 1,200,000원', 'AX3000M 2대']) assert.equal(maskLine(s), s);
+  assert.deepEqual(['밴업무 공유', 'VAN방', 'A/S', '장비출고', '라벨지', '재고조사', '일정', ''].map(roomFor), ['van', 'van', 'as', 'sale', 'supplies', 'stock', 'all', 'all']);
 });
 await Promise.all(later);
 console.log(`\n${n}개 통과`);

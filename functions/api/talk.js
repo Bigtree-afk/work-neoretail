@@ -25,12 +25,12 @@ import { cleanQuote, totals } from '../../quote/core.js';
 import { ROOMS, RegError, aiPrompt, buildJobs, forAi, isDone, isPhotoKey, isRid, jobSort, kindOf, kstDay, openRoots, quoteDraft, readAi, reportSteps, roomOf as roomFor, storeKey, titleOf, whoOf, worthReading } from '../../talk/job-rules.js';
 
 const PAGE = 40, MAX_BODY = 20_000, DAY = 864e5;
-const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos, at FROM talk_messages`;
+const MSG = `SELECT id, room, kind, email, author, text, job_id AS jobId, photos, at, rid LIKE 'line-%' AS line FROM talk_messages`;
 const jobsIn = (r) => (r.results || []).map((x) => parse(x.data)).filter((j) => j && j.id && kindOf(j)).sort(jobSort);
 const roomUrl = (room, jobId) => '/talk/#' + (jobId ? 'job-' + jobId : 'room-' + room);
 
 async function withJobs(db, me, rows, env) {
-  const msgs = rows.map(({ email, photos, ...m }) => ({ ...m, mine: email === me.email, photos: parse(photos) || [] }));
+  const msgs = rows.map(({ email, photos, line, ...m }) => ({ ...m, ...(line ? { line: true } : {}), mine: email === me.email, photos: parse(photos) || [] }));
   const texts = msgs.filter((m) => m.kind === 'text').map((m) => m.id);
   if (texts.length) {
     const marks = new Map((await db.prepare(`SELECT msg_id, state, job_id AS jobId, note, by_name AS "by" FROM talk_marks WHERE msg_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(texts)).all()).results.map(({ msg_id, ...k }) => [msg_id, k]));
@@ -102,7 +102,7 @@ export async function onRequestGet(ctx) {
   const room = q.get('room');
   if (room) {
     if (!ROOMS[room]) return json({ error: 'bad_request' }, 400);
-    if (q.get('left')) return json({ ...(await withJobs(db, me, ((await db.prepare(`SELECT m.id, m.room, m.kind, m.email, m.author, m.text, m.job_id AS jobId, m.photos, m.at ${LEFT} AND m.room = ?1 ORDER BY m.id DESC LIMIT 100`).bind(room).all()).results || []).reverse(), env)), more: false });
+    if (q.get('left')) return json({ ...(await withJobs(db, me, ((await db.prepare(`SELECT m.id, m.room, m.kind, m.email, m.author, m.text, m.job_id AS jobId, m.photos, m.at, m.rid LIKE 'line-%' AS line ${LEFT} AND m.room = ?1 ORDER BY m.id DESC LIMIT 100`).bind(room).all()).results || []).reverse(), env)), more: false });
     const before = Number(q.get('before')) || Number.MAX_SAFE_INTEGER;
     const rows = (await db.prepare(`${MSG} WHERE room = ?1 AND id < ?2 AND kind NOT IN ('gone', 'mark') ORDER BY id DESC LIMIT ?3`).bind(room, before, PAGE).all()).results || [];
     return json({ ...(await withJobs(db, me, rows.reverse(), env)), more: rows.length === PAGE });

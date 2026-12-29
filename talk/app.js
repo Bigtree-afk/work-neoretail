@@ -87,7 +87,7 @@ function drawMsgs(keep) {
   if (keep) { if (end) bottom(); else el.scrollTop = top; }
 }
 function msgHtml(m, who) {
-  const j = m.jobId && cache.get(m.jobId), pic = thumbs(m.photos), tm = `<time>${m.state === 'fail' ? '' : m.state ? '보내는 중' : hhmm(m.at)}</time>`;
+  const j = m.jobId && cache.get(m.jobId), pic = thumbs(m.photos), tm = `<time>${m.line ? 'LINE ' : ''}${m.state === 'fail' ? '' : m.state ? '보내는 중' : hhmm(m.at)}</time>`;
   let body;
   if (m.kind === 'job') body = `<button type="button" class="bub jobb" data-open="${esc(m.jobId)}"><span class="top"><b>${esc((j && j.storeName) || '업무')}</b>${j ? tags(j) : ''}</span><span class="tx">${esc(cut(m.text, 300))}</span><span class="in">열어서 이어 적기</span></button>${pic}`;
   else if (m.kind === 'step') body = `<button type="button" class="bub step" data-open="${esc(m.jobId)}"><small>${esc((j && j.storeName) || '업무')}</small><span class="tx">${esc(cut(m.text, 300))}</span></button>${pic}`;
@@ -120,9 +120,10 @@ function jobTools(m, k, b, box, del) {
   if (k && k.state === 'change') return box('<span class="tag y">등록된 업무를 바꾸는 글</span>', b('findjob', '업무 찾기'), b('done', '반영했어요'), b('make', '새 업무로 등록'), del);
   if (k && k.state === 'done') return box('<span class="tag g">반영함</span>', del);
   if (k || m.at < marksFrom) return box('', b('make', '업무로 만들기'), del);
-  if (!m.mine && Date.now() - m.at < FRESH) return box('<span class="tag">확인 중</span>');
+  if (m.line ? Date.now() - m.at < LINE_FRESH : !m.mine && Date.now() - m.at < FRESH) return box('<span class="tag">확인 중</span>');
   return box('<span class="tag y">아직 등록 안 됨</span>', b('ai', 'AI로 등록'), b('make', '직접 등록'), b('chat', '업무 아님'), del) + whyOf(m);
 }
+const LINE_FRESH = 8 * 60e3;   // LINE 글은 서버가 몇 분마다 모아서 읽는다
 const FRESH = 30e3;   // 쓴 사람의 화면이 AI 에게 읽히는 동안
 const redraw = () => drawMsgs(true);
 async function loadLeft() { const id = room, r = await api('?left=1&room=' + id); r.jobs.forEach(putJob); if (room === id && only) { only = { list: r.msgs, more: false }; redraw(); } }

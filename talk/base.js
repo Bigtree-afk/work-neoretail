@@ -6,6 +6,7 @@
  *   "바뀐 게 없음"(304)을 받아 새 업무를 놓친다. 메신저가 쓰는 이름은 모두 nstalk 로 시작한다.
  */
 import { photoUrl, searchStores } from './job-rules.js';
+import { mixSites, searchProducts } from './read-core.js';
 
 export const S = { me: null, docs: false, links: {}, staff: [], products: [], cats: [], onProducts: null, sitesOn: false, sites: [], raw: null, stores: null, storesErr: '', onLogin: null, onStores: null };
 export const $ = (id) => document.getElementById(id);
@@ -28,11 +29,7 @@ export async function api(path, init) {
 export const post = (b) => api('', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
 
 /** 매장 등록 창에서 등록한 매장을 work 매장 목록에 섞는다. work 에 같은 매장이 있으면 그 매장의 별명으로만 더한다 */
-export function withSites() {
-  if (!S.raw) return; const by = new Map(S.sites.filter((s) => s.workId).map((s) => [s.workId, s])), ids = new Set(S.raw.map((s) => s.id));
-  S.stores = [...S.raw.map((s) => { const x = by.get(s.id); return x ? { ...s, aliases: [...new Set([...s.aliases, x.name, ...x.aliases])].filter((n) => n && n !== s.name) } : s; }),
-    ...S.sites.filter((s) => !ids.has(s.workId)).map((s) => ({ id: s.id, name: s.name, address: s.address, bizNo: s.biz_no, ceo: s.owner_name, code: '', aliases: [...new Set([...s.aliases, s.biz_name])].filter((n) => n && n !== s.name), people: s.phones.map(([role, phone]) => ({ name: '', role, phone })) }))];
-}
+export function withSites() { if (S.raw) S.stores = mixSites(S.raw, S.sites); }
 /** 매장 목록: 기존 /api/stores 를 그대로 받고, 찾는 데 필요한 칸만 메신저 전용 캐시에 둔다 */
 export async function loadStores() {
   const KEY = '/nstalk/stores2'; let box = null, tag = '';
@@ -70,12 +67,7 @@ export async function loadProducts() {
   } catch (_) { /* 직접 적는다 */ }
 }
 /** 분류·장비명·모델명·제조사를 띄어 써서 찾는다. cat 을 주면 그 분류 안에서만 */
-export function findProducts(q, limit = 8, cat = '') {
-  const flat = (s) => String(s || '').toLowerCase().replace(/[\s\-_]+/g, '');
-  const ks = String(q || '').split(/\s+/).map(flat).filter(Boolean); if (!ks.length && !cat) return [];
-  return S.products.filter((p) => !cat || p.category === cat).map((p) => { const n = flat(p.name), all = n + flat(p.spec) + flat(p.model) + flat(p.maker) + flat(p.category) + flat(p.code); return { p, s: ks.every((k) => all.includes(k)) ? (!ks.length ? 1 : flat(p.category).startsWith(ks[0]) ? 4 : n.startsWith(ks[0]) || flat(p.model).startsWith(ks[0]) ? 3 : n.includes(ks[0]) ? 2 : 1) : 0 }; })
-    .filter((x) => x.s).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name, 'ko')).slice(0, limit).map((x) => x.p);
-}
+export const findProducts = (q, limit = 8, cat = '') => searchProducts(S.products, q, limit, cat);
 export const forget = async () => { S.stores = S.raw = null; S.sites = []; try { await caches.delete('nstalk-stores'); } catch (_) {} };
 
 export function picker(host, ph, onPick) {
