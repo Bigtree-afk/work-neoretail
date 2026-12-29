@@ -6,6 +6,7 @@
  * 음성 전사 결과를 편집하기 쉽게 다듬는다. 요약·추가·삭제 없이 형식만 정리.
  * 가벼운 작업이라 sonnet-4-5(빠르고 저렴) 사용. line_config.claudeApiKey 재사용.
  */
+import { requireAdmin } from '../_shared/auth.js';
 const CFG_KEY = 'line_config';
 const MODEL = 'claude-sonnet-5';   // 2026-12-03: sonnet-4-5-20250929 폐기(404) → Sonnet 5
 
@@ -33,7 +34,8 @@ function resolveClaudeUrl(anthropicBase) {
 
 export async function onRequestOptions() { return json({}, 204); }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, data: who }) {
+  const no = requireAdmin({ data: who }); if (no) return no;
   if (!env.STORES_KV) return json({ ok: false, error: 'kv_not_bound' }, 200);
   let body;
   try { body = await request.json(); } catch (_) { return json({ ok: false, error: 'bad_json' }, 400); }

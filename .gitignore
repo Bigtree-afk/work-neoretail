@@ -30,3 +30,6 @@ sync/warehouses.json
 _jobs_kv/
 _jobs_d1/
 _jobs_back/
+
+# 배포할 파일만 모은 폴더 (scripts/build-site.sh)
+_site/

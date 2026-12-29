@@ -1971,7 +1971,7 @@
                 ${time ? `<span style="font-size:11px;color:var(--gray-600);font-weight:600">⏰ ${esc(time)}</span>` : ''}
                 ${doneBadge}
               </div>
-              <div onclick="window._scheduleHubOpenStore(event,'${esc(sid)}','${esc(storeName)}')" style="font-weight:700;font-size:13px;color:var(--gray-900);text-decoration:underline;text-decoration-color:var(--gray-300);text-underline-offset:2px">${esc(storeName)}</div>
+              <div onclick="window._scheduleHubOpenStore(event,${esc(JSON.stringify(String(sid)))},${esc(JSON.stringify(String(storeName)))})" style="font-weight:700;font-size:13px;color:var(--gray-900);text-decoration:underline;text-decoration-color:var(--gray-300);text-underline-offset:2px">${esc(storeName)}</div>
               ${title ? `<div style="font-size:11.5px;color:var(--gray-600);margin-top:2px">${esc(title)}</div>` : ''}
               ${engineer ? `<div style="font-size:11px;color:var(--gray-500);margin-top:2px">👷 ${esc(engineer)}</div>` : ''}
             </div>

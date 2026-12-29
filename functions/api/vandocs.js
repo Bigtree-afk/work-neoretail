@@ -26,6 +26,9 @@ const INDEX_MAX        = 2000;
 const ACK_RETENTION_MS = 7 * 24 * 3600 * 1000; // 확인 후 7일 보관
 const CLEANUP_THROTTLE_MS = 3600 * 1000;       // 정리 주기 1시간
 
+// 브라우저에서 바로 열어도 되는 형식. 그 밖(HTML·SVG 등 스크립트가 들어갈 수 있는 것)은 내려받기로만 준다
+const SAFE_INLINE = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+
 export async function onRequestGet({ env, request }) {
   if (!env.STORES_KV) return json({ error: 'KV not bound' }, 500);
   const url = new URL(request.url);
@@ -66,8 +69,8 @@ export async function onRequestGet({ env, request }) {
       return new Response(bin, {
         status: 200,
         headers: {
-          'content-type': f.type || 'application/octet-stream',
-          'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`,
+          'content-type': SAFE_INLINE.has(f.type) ? f.type : 'application/octet-stream',
+          'content-disposition': `${SAFE_INLINE.has(f.type) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`,
           'cache-control': 'private, max-age=300',
         },
       });

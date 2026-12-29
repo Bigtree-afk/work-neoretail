@@ -45,5 +45,5 @@ Write-Host "✓ $count 개 파일 갱신 완료" -ForegroundColor Green
 Write-Host ""
 Write-Host "다음 단계:"
 Write-Host "  1) 변경 검증:    git diff -- 'm/*.html'"
-Write-Host "  2) 배포:         npx wrangler pages deploy . --project-name work-neoretail --commit-dirty=true"
+Write-Host "  2) 배포:         bash scripts/build-site.sh && npx wrangler pages deploy _site --project-name work-neoretail --commit-dirty=true"
 Write-Host "  3) 커밋:         git add m/ ; git commit -m 'bump m-core.js cache-bust → $newVer'"

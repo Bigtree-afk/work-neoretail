@@ -1065,3 +1065,13 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - ONE 노트 녹음 전사(Whisper)는 이 상한에 세지 않지만 같은 계정 무료분을 쓴다.
 - 같은 규칙이 van-neoretail `van-web/functions/_qwen.ts` 에 있다. 한쪽을 고치면 다른 쪽도 고친다.
 - 테스트: `node scripts/qwen/test.mjs`
+
+## 🔐 보안 규칙 (2026-12-30)
+
+- **사이트로 나가는 파일은 `scripts/build-site.sh` 의 `SITE` 목록뿐**이다. 새 화면 폴더나 최상위 파일을 만들면 이 목록에 더한다. 저장소 전체를 그대로 배포하지 않는다.
+- 화면에서 메뉴를 숨기는 것은 권한 확인이 아니다. 관리자만 쓰는 API 는 서버에서 `requireAdmin(context)`(`functions/_shared/auth.js`)로 막는다.
+- 직원 명단(`whitelist`)에서 빼면 10분(`RECHECK_SEC`) 안에 막힌다.
+- 화면의 `onclick="fn('${esc(이름)}')"` 는 쓰지 않는다. 글자 값은 `onclick="fn(${esc(JSON.stringify(String(이름)))})"` 로 넣는다.
+- 올린 파일은 PDF 와 일반 그림만 브라우저에서 바로 열고, 나머지는 내려받기로 준다.
+- 견본 화면과 예시 표에 실제 매장 이름·사업자번호·전화를 쓰지 않는다 (공개 저장소).
+- 테스트: `node scripts/security/test.mjs`

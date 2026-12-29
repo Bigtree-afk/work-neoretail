@@ -1,5 +1,6 @@
 name = "work-neoretail"
-pages_build_output_dir = "."
+# 사이트로 나가는 파일은 scripts/build-site.sh 가 고른 것만 (전에는 저장소 전체가 나갔다)
+pages_build_output_dir = "_site"
 compatibility_date = "2026-04-22"
 
 [vars]

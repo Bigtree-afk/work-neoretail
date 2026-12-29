@@ -2650,7 +2650,7 @@
         const totalCompleted = completed.length;
         const summary = `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;margin-bottom:8px;font-size:11.5px">
           <div style="color:#991B1B;font-weight:700">🔧 AS 이력 — 미완료 ${totalIncomplete} · 완료 ${totalCompleted} · 총 ${allRoots.length}건</div>
-          ${hasMore ? `<button type="button" onclick="window._sdvShowAllAs('${esc(asJobs[0]?.storeId||'')}','${esc(asJobs[0]?.storeName||asJobs[0]?.store||'')}')" style="background:#B91C1C;color:#fff;border:none;border-radius:5px;padding:4px 10px;font-size:10.5px;font-weight:800;cursor:pointer">📂 전체보기 (${totalCompleted}건 완료)</button>` : ''}
+          ${hasMore ? `<button type="button" onclick="window._sdvShowAllAs(${esc(JSON.stringify(String(asJobs[0]?.storeId||'')))},${esc(JSON.stringify(String(asJobs[0]?.storeName||asJobs[0]?.store||'')))})" style="background:#B91C1C;color:#fff;border:none;border-radius:5px;padding:4px 10px;font-size:10.5px;font-weight:800;cursor:pointer">📂 전체보기 (${totalCompleted}건 완료)</button>` : ''}
         </div>`;
         el.innerHTML = summary + cards;
       };
@@ -2702,7 +2702,7 @@
         const all = incomplete.concat(completed);
         const summary = `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;margin-bottom:8px;font-size:11.5px">
           <div style="color:#991B1B;font-weight:700">🔧 AS 전체 이력 — 미완료 ${incomplete.length} · 완료 ${completed.length} · 총 ${all.length}건</div>
-          <button type="button" onclick="window._sdvAsRefresh('${esc(storeId||'')}','${esc(storeName||'')}')" style="background:#fff;color:#B91C1C;border:1px solid #B91C1C;border-radius:5px;padding:3px 10px;font-size:10.5px;font-weight:700;cursor:pointer">⏎ 최근 5건만 보기</button>
+          <button type="button" onclick="window._sdvAsRefresh(${esc(JSON.stringify(String(storeId||'')))},${esc(JSON.stringify(String(storeName||'')))})" style="background:#fff;color:#B91C1C;border:1px solid #B91C1C;border-radius:5px;padding:3px 10px;font-size:10.5px;font-weight:700;cursor:pointer">⏎ 최근 5건만 보기</button>
         </div>`;
         el.innerHTML = summary + all.map(x => _sdvAsRootCard(x.j, x.r, x.isDone, x.doneAt)).join('');
       };
