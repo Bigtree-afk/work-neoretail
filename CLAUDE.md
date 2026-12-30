@@ -1066,6 +1066,14 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - 같은 규칙이 van-neoretail `van-web/functions/_qwen.ts` 에 있다. 한쪽을 고치면 다른 쪽도 고친다.
 - 테스트: `node scripts/qwen/test.mjs`
 
+## 🛰 새 매장 → 관제 알림 (2026-12-30)
+
+- 매장 원본은 관제(ops)다. work 에 새 매장이 저장되면(`/api/sync`, `/api/stores-add-ecount`) 서버가 관제에 바로 알린다. 관제에 그 사업자번호가 없을 때만 관제가 등록한다.
+- 코드는 `functions/_shared/ops-notify.js` 하나. 매장을 새로 만드는 API 를 더하면 저장 뒤 `notifyNewStores(context, stores, by)` 를 부른다.
+- 못 보낸 매장은 D1 `work-jobs` 의 `ops_new_stores` 에 남아 저절로 다시 간다. 사업자번호가 없거나 틀린 매장은 알리지 않는다.
+- 열쇠는 Pages 비밀값 `OPS_SERVICE_KEY`(관제 설정에서 `work` 로 발급). 저장소에 적지 않는다.
+- 테스트: `node scripts/ops/test.mjs`
+
 ## 🔐 보안 규칙 (2026-12-30)
 
 - **사이트로 나가는 파일은 `scripts/build-site.sh` 의 `SITE` 목록뿐**이다. 새 화면 폴더나 최상위 파일을 만들면 이 목록에 더한다. 저장소 전체를 그대로 배포하지 않는다.
