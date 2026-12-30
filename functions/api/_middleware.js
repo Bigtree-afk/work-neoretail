@@ -18,6 +18,7 @@ import {
   clearSessionCookie, loadWhitelist, isAllowed, authConfigured, authJson,
 } from '../_shared/auth.js';
 import { retryNewStores } from '../_shared/ops-notify.js';
+import { schedulePull } from '../_shared/ops-pull.js';
 
 // 로그인 없이 핸들러까지 보내는 경로 (각자 확인함)
 const OPEN_ROUTES = new Set([
@@ -90,7 +91,7 @@ export async function onRequest(context) {
     }
   }
 
-  if (session) retryNewStores(context); // 관제에 못 알린 새 매장 다시 보내기
+  if (session) { retryNewStores(context); schedulePull(context); } // 관제에 못 알린 새 매장 다시 보내기 · 관제의 새 매장 가져오기
   const res = await context.next();
   if (!refreshCookie && res.headers.has('x-content-type-options')) return res;
   const out = new Response(res.body, res);
