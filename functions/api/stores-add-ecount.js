@@ -30,6 +30,8 @@
  *   새 거래처만 보내므로, 평소엔 이 엔드포인트가 호출되지도 않는다.
  */
 
+import { notifyNewStores } from '../_shared/ops-notify.js';
+
 const STORES_KEY = 'stores';
 const LOG_KEY = 'ecount_add_log';
 const MAX_INCOMING = 10000;
@@ -153,7 +155,8 @@ export function appendToArrayText(text, adds) {
   return text.slice(0, end) + (empty ? '' : ',') + piece + ']';
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context;
   if (!env.STORES_KV) return json({ ok: false, error: 'KV not bound' }, 500);
   let body;
   try { body = await request.json(); } catch (e) { return json({ ok: false, error: 'invalid json' }, 400); }
@@ -200,6 +203,7 @@ export async function onRequestPost({ request, env }) {
     }
   }
   await env.STORES_KV.put(STORES_KEY, out);
+  await notifyNewStores(context, plan.adds, '이카운트');   // 관제에 없는 사업자번호면 관제가 등록한다
 
   try {
     await env.STORES_KV.put(LOG_KEY, JSON.stringify({

@@ -8,6 +8,7 @@
  *   - 신규 매장은 추가, 기존 매장은 필드별 머지
  *   - KV 에만 있는 매장도 보존 (클라이언트 삭제는 별도 API)
  */
+import { notifyNewStores, validBiz } from '../_shared/ops-notify.js';
 
 // ═══════════════════════════════════════════════════════════════════════
 // 매장 필드 머지 정책 (Single Source of Truth — 클라이언트와 동일하게 유지)
@@ -154,7 +155,8 @@ function mergeStoreObjects(incoming, kvOld) {
   return out;
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env, data } = context;
   if (!env.STORES_KV) return text('KV not bound', 500);
 
   let body;
@@ -181,11 +183,15 @@ export async function onRequestPost({ request, env }) {
   }
 
   // 머지: 각 incoming 매장에 대해 기존 KV 매장 찾기 + 정책 기반 머지
+  // 🛰 관제에 알릴 새 매장: 사업자번호가 KV 에 처음 나타난 것 (번호 없이 등록했다가 나중에 적은 매장 포함)
+  const fresh4ops = [];
   let preservedCount = 0;   // 호환용 카운터 (legacy)
   const merged = incoming.map(inc => {
     const old = byId.get(inc.id)
               || byBiz.get(normBiz(inc.biz || inc.bizno))
               || byCode.get(inc.code);
+    const biz = validBiz(inc.biz || inc.bizno);
+    if (biz && !byBiz.has(biz)) fresh4ops.push(inc);
     if (!old) return inc;
     const result = mergeStoreObjects(inc, old);
     preservedCount++;
@@ -269,6 +275,12 @@ export async function onRequestPost({ request, env }) {
       onlyInExisting,
     }),
   );
+
+  if (fresh4ops.length && existingArr.length) {
+    // 지운 매장을 오래된 화면이 다시 올린 것은 알리지 않는다
+    const dead = new Set(((await env.STORES_KV.get('deleted_stores', 'json').catch(() => null)) || []).map((d) => String((d && d.id) || '')));
+    await notifyNewStores(context, fresh4ops.filter((s) => !dead.has(String(s.id || ''))), data?.nsUser?.email);
+  }
 
   return new Response(
     JSON.stringify({ ok: true, count: merged.length, preserved: preservedCount, onlyInExisting }),
