@@ -3,6 +3,7 @@ name: Deploy to Cloudflare Pages
 on:
   push:
     branches: [master]
+  workflow_dispatch: # Pages 비밀값을 바꾼 뒤 다시 배포할 때
 
 jobs:
   deploy:
