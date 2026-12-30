@@ -1071,7 +1071,7 @@ AS 완료는 **스레드(요청사항·처리 기록)로 일원화** (2026-06-12
 - 매장 원본은 관제(ops)다. work 에 새 매장이 저장되면(`/api/sync`, `/api/stores-add-ecount`) 서버가 관제에 바로 알린다. 관제에 그 사업자번호가 없을 때만 관제가 등록한다.
 - 코드는 `functions/_shared/ops-notify.js` 하나. 매장을 새로 만드는 API 를 더하면 저장 뒤 `notifyNewStores(context, stores, by)` 를 부른다.
 - 못 보낸 매장은 D1 `work-jobs` 의 `ops_new_stores` 에 남아 저절로 다시 간다. 사업자번호가 없거나 틀린 매장은 알리지 않는다.
-- 열쇠는 Pages 비밀값 `OPS_SERVICE_KEY`(관제 설정에서 `work` 로 발급). 저장소에 적지 않는다.
+- 열쇠는 Pages 비밀값 `OPS_SERVICE_KEY`(관제 설정에서 `work` 로 발급). 저장소에 적지 않는다. Pages 비밀값은 다시 배포해야 적용된다(Actions › deploy › Run workflow).
 - **반대 방향**: 관제에만 있는 매장은 `functions/_shared/ops-pull.js` 가 가져온다(직원이 쓰는 동안 2분에 한 번, 바뀐 것만). 거래 중지·폐업·사업자번호 없는 곳은 빼고, work 에 없는 사업자번호만 끝에 붙인다(`id: 'OPS-…'`, 메모 "관제에서 가져옴"). 있는 매장은 고치지 않고, 지운 매장은 다시 넣지 않는다(D1 `ops_pulled`). 멈춘 까닭은 `ops_pull_state.error`.
 - 테스트: `node scripts/ops/test.mjs`
 
